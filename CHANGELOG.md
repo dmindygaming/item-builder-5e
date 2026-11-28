@@ -2,6 +2,19 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.3.2 Any magic item as a template
+
+- **Put any magic weapon or armor on any base item.** For example *"Copy the Flame Tongue and make it a longsword"*, *"Vorpal Sword, but as a warhammer"*, *"Mithral Armor on plate"* or *"a +2 Weapon as a rapier"*. The item's own limits (*any sword*, *any medium or heavy armor*) don't apply.
+  - You get a real copy of the base item: its damage, properties, mastery, AC, Strength and stealth.
+  - It's named for the base (*Flame Tongue Longsword*, *Rapier +2*).
+  - It carries the magic item's rarity, attunement, price, bonus, description and extra actions (Flame Tongue's *Engulf in Flames*, Giant Slayer's extra attack).
+  - Anything else the magic does (Frost Brand's cold damage, Vorpal Sword's critical hits) stays as a switched-on enchantment on the item. It can still be changed: *"… and fire damage instead of cold"*.
+  - Items with several versions use the one you ask for: *"a +2 Weapon as a rapier"*, *"Armor of Fire Resistance as chain mail"*. Only that version's extras come along. Magic weapons and armor with their own base (Sun Blade, Dwarven Plate) are changed in place. Weapons can even become armor or shields.
+- **Many ways to say it:** *make it a*, *turn it into a*, *change it to a*, *as a*, *on a*, *for a*, *using a*, *built on*, *based on*, *apply it to*, *with a … as the base*, *the base weapon is*, *… version*, or just the base before or after the name (*a longsword Flame Tongue*, *Frost Brand rapier*).
+- A comma no longer joins two different changes into one (*"make it a greataxe, cold damage instead of fire"*).
+- Plain magic items such as your own "+2 Weapon" can be put on a base too. They're named for it (*+2 Rapier*) and the bonus comes from the name.
+- Rarity changes in Describe It (*"make it legendary"*) now work on D&D5e 6.
+
 ## v1.3.1 Weapon forms change the item's real properties
 
 - **Weapons that turn into other weapons now change their real properties.** The Rod of Lordly Might's buttons, a rod changed to a greataxe in Describe It, or any weapon whose attacks are named after a form.
