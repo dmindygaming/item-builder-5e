@@ -2,6 +2,16 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.3.1 Weapon forms change the item's real properties
+
+- **Weapons that turn into other weapons now change their real properties.** The Rod of Lordly Might's buttons, a rod changed to a greataxe in Describe It, or any weapon whose attacks are named after a form.
+  - D&D5e keeps properties, mastery and the base weapon on the whole item. Item Builder now gives the item one **Form** enchantment per weapon it can become, for example **Greataxe Form**: Heavy, Two-Handed, Cleave mastery, counts as a martial greataxe.
+  - Using a form's attack switches the item into that form *before* the attack. Feats, rules and other modules see the right weapon: Heavy for Great Weapon Master, the right mastery, the right proficiency.
+  - Using the item's own attack switches it back. You can also switch by hand in the item's Effects tab; turning one form on turns the others off.
+  - Forms are set up for any weapon Item Builder saves, including items started from or edited in Item Builder. The Basics tab lists them.
+- The warning *"properties can't be set on one attack"* is gone, since they now can be.
+- **Editing an item in Item Builder keeps its formatted description** (paragraphs, bold headings, links) when you haven't changed the text. Before, saving turned it into plain text.
+
 ## v1.3.0 Describe It: start from an existing item
 
 - **Describe It can start from an existing magic item** (from your compendiums or the Items sidebar) and change it: *"Make the Rod of Lordly Might, but change the battleaxe head to a greataxe."*
