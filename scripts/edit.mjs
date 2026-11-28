@@ -367,7 +367,6 @@ const periodWord = p => ({ dawn: "at dawn", dusk: "at dusk", day: "each day", lr
 /*  Changing the item                           */
 /* -------------------------------------------- */
 
-const PROP_NAMES = { amm: "Ammunition", fin: "Finesse", fir: "Firearm", hvy: "Heavy", lgt: "Light", lod: "Loading", rch: "Reach", rel: "Reload", ret: "Returning", spc: "Special", thr: "Thrown", two: "Two-Handed", ver: "Versatile" };
 const WEAPON_PROPS = new Set(["amm", "fin", "fir", "foc", "hvy", "lgt", "lod", "rch", "rel", "ret", "spc", "thr", "two", "ver"]);
 const keepCase = (from, to) => from === from.toUpperCase() && from.length > 1 ? to.toUpperCase()
   : /^[A-Z]/.test(from) ? to.replace(/\b([a-z])/g, c => c.toUpperCase()) : to.toLowerCase();
@@ -625,10 +624,6 @@ async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
     const before = html;
     html = swapWord(html, e.from, e.to);
     if ( html !== before ) changes.push("description updated");
-    if ( heads.length || changes.length ) {
-      const props = [...(to.system?.properties ?? [])].filter(p => WEAPON_PROPS.has(p) && p !== "foc");
-      if ( props.length && data.type === "weapon" && ownBase !== fromKey ) problems.push(`The ${e.to} form's properties (${props.map(p => PROP_NAMES[p] ?? p).join(", ")}) can't be set on one attack; D&D5e keeps the item's own properties.`);
-    }
     if ( !activitiesOf(data).some(([, a]) => a.name && (wordRe.test(a.name) || /./.test(a.name)) && changes.some(c => c.includes(a.name))) && !changes.some(c => c.startsWith("the item's own")) && html !== getHtml() )
       problems.push(`The item has no separate attack for its ${e.from} form, so only its description changed.`);
   }

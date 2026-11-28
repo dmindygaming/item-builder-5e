@@ -117,7 +117,15 @@ export const HELP_SECTIONS = [
         <dt>Removing</dt><dd><i>remove, delete, drop, take out, get rid of, strip, cut, eliminate, lose, ditch, omit, exclude, leave out, scrap, nix, discard, erase, skip, disable, no, without, minus, sans, no longer has, doesn't have</i>, or <i>X is removed / is gone</i>. Removes the activities, effects and description paragraph for that part (<i>remove the battering ram</i> removes Button 5).</dd>
         <dt>Adding</dt><dd><i>add, give it, include, grant, imbue it with, infuse it with, enchant it with, bestow, tack on, throw in, it also has, it now grants, plus, with</i> … any rule from the list above, such as <i>add resistance to fire damage</i>.</dd>
       </dl>
-      <p>Anything it can't work out is listed under <b>Not understood (left out)</b> rather than guessed. The Basics tab shows what was changed, and anything to check.</p>`
+      <p>Anything it can't work out is listed under <b>Not understood (left out)</b> rather than guessed. The Basics tab shows what was changed, and anything to check.</p>
+      <h4>Weapon forms</h4>
+      <p>Some weapons turn into other weapons, such as the Rod of Lordly Might's buttons. D&amp;D5e keeps weapon properties, mastery and the base weapon on the whole item, not on each attack, so Item Builder gives the item one <b>Form</b> enchantment per weapon it can become (for example <b>Greataxe Form</b>: Heavy, Two-Handed, Cleave mastery, counts as a greataxe).</p>
+      <ul>
+        <li>Using a form's attack switches the item into that form before the attack, so feats, rules and other modules see the right weapon (Heavy for Great Weapon Master, the right mastery, proficiency with that weapon, and so on).</li>
+        <li>Using one of the item's own attacks switches it back to its normal form. Saves and other uses don't change the form.</li>
+        <li>You can also switch by hand: turn a Form on in the item's <b>Effects</b> tab and the others turn off.</li>
+        <li>Forms are found from the description: an attack named after a paragraph (<i>Button 2 Attack</i> → <i>Button 2. … transforming the rod into a magic Greataxe</i>), or an attack named after a weapon (<i>Whip Form</i>). This happens for any weapon Item Builder saves, including items you start from or edit with Item Builder. If a paragraph offers a choice (<i>a Longsword or Shortsword</i>), the first is used and the Basics tab says so.</li>
+      </ul>`
   },
   {
     id: "movement", title: "Movement", icon: "fa-person-running", parent: "components",

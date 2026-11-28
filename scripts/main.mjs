@@ -16,6 +16,7 @@ import { REACTION_EFFECTS, REACTION_TRIGGERS, reactionSummary, syncReactions } f
 import { ACTIVE_TRIGGERS, CLASS_ABILITY_SUGGESTIONS, RECHARGE_TARGETS, RECHARGE_TRIGGERS, rechargeSummary, registerRechargeHooks, syncRecharges } from "./recharge.mjs";
 import { parseDescription } from "./parse.mjs";
 import { applyEdits, findStartItem, parseEdits, ruleCandidates, normalize as normalizeText } from "./edit.mjs";
+import { planForms, registerFormHooks, syncForms } from "./forms.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
 import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
 import {
@@ -24,7 +25,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.3.0";
+const MODULE_VERSION = "1.3.1";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -1033,6 +1034,20 @@ class ItemBuilder5e extends ApplicationV2 {
     return {findings,leftovers,start:findings[0].start};
   }
 
+  /** Base weapon names and data, for weapon forms. */
+  _formHelpers(){
+    return {names:(this.catalog.weapons??[]).map(w=>w.name),weapon:n=>this._weaponData(n)};
+  }
+
+  /** Give an item one switchable enchantment per weapon form (the Rod of Lordly Might's buttons, …). */
+  async _syncForms(item){
+    try{
+      if(item.type!=="weapon"&&!item.getFlag(MODULE_ID,"forms"))return;
+      const lines=await syncForms(item,this._formHelpers());
+      if(lines.length)ui.notifications.info(`Item Builder: "${item.name}" has ${lines.length} weapon form${lines.length===1?"":"s"}; its properties change with the form in use.`);
+    }catch(err){console.error(`${MODULE_ID} | weapon forms failed`,err);ui.notifications.warn("Item Builder couldn't set up this item's weapon forms. See the console (F12).");}
+  }
+
   /** A base weapon's data by name ("greataxe"), for weapon swaps. */
   async _weaponData(name){
     const n=normalizeText(name).replace(/[ -]/g,"");
@@ -1086,6 +1101,8 @@ class ItemBuilder5e extends ApplicationV2 {
       b.editingUuid="";
       b.baseUuid=startPick.start.uuid;
       if(b.weaponDamage)b.weaponDamage.source=b.baseUuid;
+      try{const plan=await planForms(result.data,this._formHelpers());result.log.push(...plan.lines);result.problems.push(...plan.notes);}
+      catch(err){console.warn(`${MODULE_ID} | weapon forms preview failed`,err);}
       b.startFrom={uuid:b.baseUuid,name:base.name,edits,descText:b.description,log:result.log,problems:result.problems};
       basics++;
       for(const p of result.problems)ui.notifications.warn(`Item Builder: ${p}`);
@@ -1738,6 +1755,7 @@ class ItemBuilder5e extends ApplicationV2 {
         await syncLights(item);
         await syncFightingStyles(item,this.catalog.fightingStyles??[]);
         await syncFeatGrants(item,this.catalog.feats??[]);
+        await this._syncForms(item);
         await refreshItemDescription(item);
         await this._publish(item);
         ui.notifications.info(`Item Builder: Updated "${item.name}".`);
@@ -1751,6 +1769,7 @@ class ItemBuilder5e extends ApplicationV2 {
         await syncLights(item);
         await syncFightingStyles(item,this.catalog.fightingStyles??[]);
         await syncFeatGrants(item,this.catalog.feats??[]);
+        await this._syncForms(item);
         await refreshItemDescription(item);
         await this._publish(item);
         ui.notifications.info(`Item Builder: Created "${item.name}".`);
@@ -1877,6 +1896,7 @@ Hooks.once("init",()=>{
     ["token size",()=>registerTokenSizeHooks()],
     ["requirements",()=>registerRequirementHooks()],
     ["light",()=>registerLightHooks()],
+    ["weapon forms",()=>registerFormHooks()],
     ["fighting styles",()=>{fightingStyles=registerFightingStyleHooks();}],
     ["feats",()=>{featCatalog=registerFeatHooks();}],
     ["guide",()=>registerHelpMenu()]
