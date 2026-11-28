@@ -123,7 +123,7 @@ export const HELP_SECTIONS = [
       <ul>
         <li>You get a real copy of the base item (its damage, properties, mastery, AC, Strength and stealth), named for it (<i>Flame Tongue Longsword</i>, <i>Rapier +2</i>), with the magic item's rarity, attunement, price, bonus, description and actions (Flame Tongue's <i>Engulf in Flames</i>, Giant Slayer's extra attack …).</li>
         <li>Anything else the magic does (Frost Brand's extra cold damage, Vorpal Sword's critical hits) stays as an enchantment on the item, switched on, and can still be changed: <i>“… and fire damage instead of cold”</i>.</li>
-        <li>Items with several versions (<i>Weapon, +1, +2, or +3</i>) use the bonus you ask for.</li>
+        <li>Items with several versions use the one you ask for: <i>“a +2 Weapon as a rapier”</i>, <i>“Armor of Fire Resistance as chain mail”</i> (only that version's extras come along).</li>
         <li>A magic weapon or armor with its own base (Sun Blade, Dwarven Thrower, Dwarven Plate) is changed in place; weapons can even become armor or shields.</li>
         <li>Ways to say it: <i>make it a / turn it into a / change it to a / as a / on a / for a / using a / built on a / based on a / apply it to a / with a … as the base / the base weapon is a / … version / … one</i>, or just name the base before or after the item: <i>a longsword Flame Tongue</i>, <i>Frost Brand rapier</i>.</li>
       </ul>

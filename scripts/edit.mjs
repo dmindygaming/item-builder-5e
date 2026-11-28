@@ -126,6 +126,16 @@ function itemAt(text, index) {
       if ( !best || form.length > best.len ) best = { entry, len: form.length, end: shift + form.length + (after === "s" ? 1 : 0) };
     }
   }
+  if ( best ) return best;
+  // One extra word inside a name picks a version: "Armor of Fire Resistance" is the fire version of "Armor of Resistance".
+  for ( const entry of index ) {
+    const words = normalize(entry.name).replace(/[(),]/g, " ").split(/\s+/).filter(Boolean);
+    if ( words.length < 2 ) continue;
+    for ( let i = 1; i < words.length; i++ ) {
+      const m = body.match(new RegExp(`^${words.slice(0, i).map(esc).join(" ")} ([a-z]+) ${words.slice(i).map(esc).join(" ")}(?![a-z0-9])`));
+      if ( m && (!best || m[0].length > best.len) ) best = { entry, len: m[0].length, end: shift + m[0].length, version: m[1] };
+    }
+  }
   return best;
 }
 
@@ -157,7 +167,7 @@ export function findStartItem(raw, { itemIndex=[], bases=[] }={}) {
   let rest = text.slice(end).trim();
   // Without a lead-in ("make", "copy" …) the name alone must be followed by a change, or be the whole request.
   if ( !lead && !prefix && rest && !/^(?:[,;:.!?-]|—|–|but\b|except\b|with\b|without\b|only\b|and\b|where\b|that\b|which\b|however\b|though\b|minus\b|plus\b|sans\b|w\/o\b|\()/.test(rest)
-    && !(BASE && new RegExp(`^${BASE}\\b`).test(rest)) && !readBase(rest.split(/[,;]/)[0].trim(), bases) ) return null;
+    && !(BASE && new RegExp(`^${BASE}\\b`).test(rest)) && !readBase(rest.split(/[,;]|\s+(?:and|with|but|plus)\s+/)[0].trim(), bases) ) return null;
   // Same position in the original text, to keep the capitals of new names.
   let restRaw = sliceRaw(raw, text.length - rest.length);
   // "+2 Weapon" picked from "Weapon, +1, +2, or +3": that bonus is a change too.
@@ -165,7 +175,7 @@ export function findStartItem(raw, { itemIndex=[], bases=[] }={}) {
   const named = pluses.length === 1 ? pluses[0].slice(1) : null;
   if ( named && /\+1\b.*\+2\b.*\+3\b/.test(hit.entry.name) ) prefix = prefix ? `${prefix}; +${named}` : `+${named}`;
   if ( prefix ) { rest = rest ? `${prefix}; ${rest}` : prefix; restRaw = restRaw ? `${prefix}; ${restRaw}` : prefix; }
-  return { base: hit.entry, rest, restRaw };
+  return { base: hit.entry, rest, restRaw, version: hit.version ?? "" };
 }
 
 /** The original-case tail of `raw` that matches the last `n` characters of its normalized form. */
@@ -500,7 +510,7 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
   const baseEdit = edits.find(e => e.kind === "base");
   if ( baseEdit ) {
     const bonus = edits.find(e => e.kind === "bonus")?.value ?? null;
-    data = await changeBase(data, baseEdit.to, { find: base ?? weapon, names, bonus, log, problems });
+    data = await changeBase(data, baseEdit.to, { find: base ?? weapon, names, bonus, hint: baseEdit.hint ?? "", log, problems });
     data.system ??= {};
     data.system.description ??= { value: "", chat: "" };
   }
@@ -761,7 +771,7 @@ function ownBaseName(data, names) {
  * Put an item's magic on another base item: "Copy the Flame Tongue and make it a longsword".
  * Templates (and changes between weapons and armor) are rebuilt on the base; a real weapon or armor is changed in place.
  */
-async function changeBase(source, toName, { find, names, bonus, log, problems }) {
+async function changeBase(source, toName, { find, names, bonus, hint="", log, problems }) {
   const target = await find(toName);
   if ( !target ) { problems.push(`No base item called "${toName}" was found.`); return source; }
   const sameKind = (isWeapon(source) && isWeapon(target)) || (isArmor(source) && isArmor(target));
@@ -778,7 +788,7 @@ async function changeBase(source, toName, { find, names, bonus, log, problems })
     if ( fromName ) data.name = swapWord(data.name, fromName, target.name);
     return data;
   }
-  return rebuildOn(source, target, { bonus, log, problems, names });
+  return rebuildOn(source, target, { bonus, hint, log, problems, names });
 }
 
 /** Armor in place: "Dwarven Plate, but make it chain mail". */
@@ -799,7 +809,7 @@ function swapArmor(data, target, fromName, log) {
  * template's limits: name, rarity, attunement, price, properties and bonus are written into the item; anything else
  * the enchantment changes stays as an enchantment on the item. Its extra actions and effects come along.
  */
-function rebuildOn(source, target, { bonus, log, problems, names }) {
+function rebuildOn(source, target, { bonus, hint="", log, problems, names }) {
   const S = source, data = structuredClone(target);
   delete data._id;
   data.system ??= {};
@@ -813,7 +823,11 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
     const c = changesOf(effects.get(p._id)).find(x => /magicalBonus$/.test(x.key));
     return c ? Number(c.value) : null;
   };
-  const profile = profiles.find(p => bonus !== null && profileBonus(p) === bonus) ?? profiles[0] ?? null;
+  // Which version: the bonus asked for, else a word from the request in a version's name ("fire" -> Armor of Fire Resistance).
+  const own = new Set(normalize(S.name).split(/[^a-z0-9]+/));
+  const hintWords = new Set(normalize(hint ?? "").split(/[^a-z0-9]+/).filter(w => w.length > 2 && !own.has(w)));
+  const byHint = p => normalize(effects.get(p._id)?.name ?? "").split(/[^a-z0-9]+/).some(w => hintWords.has(w));
+  const profile = profiles.find(p => bonus !== null && profileBonus(p) === bonus) ?? profiles.find(byHint) ?? profiles[0] ?? null;
   const ench = profile ? effects.get(profile._id) : null;
 
   // The template's own magic settings first, then the enchantment's.
@@ -880,6 +894,11 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
       default: leftover.push(c);
     }
   }
+  // A template whose enchantment doesn't price it adds its own price to the base's.
+  if ( (main || isTemplateItem(S)) && !changesOf(ench).some(c => /^system\.price\.value$/.test(c.key)) && Number(S.system?.price?.value) > 0 ) {
+    data.system.price ??= { value: 0, denomination: S.system.price.denomination ?? "gp" };
+    data.system.price.value = (Number(data.system.price.value) || 0) + Number(S.system.price.value);
+  }
   data.name = name;
   if ( data.system.attunement ) data.system.attuned = false;
 
@@ -900,11 +919,19 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
 
   // Its actions and effects (Engulf in Flames, Luck, Attack vs Giant …), except the enchanting itself.
   const otherProfiles = new Set(profiles.map(p => p._id));
+  // Riders belong to one version: leave out the other versions' extra effects and actions.
+  const mine = { effect: new Set(profile?.riders?.effect ?? []), activity: new Set(profile?.riders?.activity ?? []) };
+  for ( const p of profiles ) {
+    if ( p === profile ) continue;
+    for ( const id of p.riders?.effect ?? [] ) if ( !mine.effect.has(id) ) otherProfiles.add(String(id).split(".").pop());
+  }
+  const skipActs = new Set(profiles.filter(p => p !== profile).flatMap(p => p.riders?.activity ?? []).filter(id => !mine.activity.has(id)));
   const baseAttack = activitiesOf(data).some(([, a]) => a.type === "attack");
   const acts = Array.isArray(data.system.activities) ? Object.fromEntries(data.system.activities.map(a => [a._id, a])) : { ...(data.system.activities ?? {}) };
   const added = [];
   for ( const [id, a] of activitiesOf(S) ) {
     if ( main && id === main[0] ) continue;
+    if ( skipActs.has(id) ) continue;
     if ( baseAttack && a.type === "attack" && !String(a.name ?? "").trim() ) continue;
     acts[id] = structuredClone(a); added.push(a.name || cap(a.type));
   }

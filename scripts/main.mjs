@@ -1019,6 +1019,8 @@ class ItemBuilder5e extends ApplicationV2 {
     const ctx=this._describeContext();
     const damageTypes=Object.keys(cfg("damageTypes",{}));
     const {edits,other}=parseEdits(start.rest,start.restRaw,{weapons,armor,damageTypes});
+    // "Armor of Fire Resistance as chain mail": the words of the request pick the item's version.
+    for(const e of edits)if(e.kind==="base")e.hint=[start.version,text].filter(Boolean).join(" ");
     const findings=[{start:{uuid:start.base.uuid,name:start.base.name,type:start.base.type},label:`Start from: ${start.base.name}`,sentence:text,tier:1}];
     for(const e of edits)findings.push({edit:e,label:e.label,sentence:e.clause,tier:1});
     const leftovers=[];
