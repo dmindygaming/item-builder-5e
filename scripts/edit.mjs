@@ -834,6 +834,15 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
   let name = S.name;
   const sourceBase = ownBaseName(S, names);
   if ( sourceBase && !ench ) name = swapWord(S.name, sourceBase, target.name);
+  else if ( !ench && !sourceBase ) {
+    // "+2 Weapon" -> "+2 Rapier", "Armor of Fire Resistance" -> "Chain Mail of Fire Resistance", "Frost Brand" -> "Frost Brand Rapier".
+    const generic = /\b(?:weapon|armou?r|shield)\b/i;
+    if ( generic.test(name) ) name = name.replace(generic, target.name);
+    else if ( !normalize(name).includes(normalize(target.name)) ) name = `${name} ${target.name}`;
+    // "+2 Weapon" with no bonus set: the name says +2.
+    const plus = name.match(/(?:^|\s)\+(\d)\b/);
+    if ( plus && !ownBonus ) set(bonusKey, Number(plus[1]));
+  }
   if ( !ench && !main && !isTemplateItem(S) && S.system?.price?.value ) data.system.price = structuredClone(S.system.price);
 
   const leftover = [];
