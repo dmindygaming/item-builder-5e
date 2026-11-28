@@ -1,0 +1,652 @@
+/**
+ * Describe It: "start from an existing item and change it".
+ *
+ *   "Make the Rod of Lordly Might, but change the battleaxe head to a greataxe."
+ *   "Copy the Flame Tongue except it deals cold damage instead of fire and call it Frost Tongue."
+ *   "Rod of Lordly Might without the ram button, and add resistance to fire damage."
+ *
+ * parseEditRequest() finds the item to start from and splits the rest into changes. It only understands
+ * fixed phrasings (with many synonyms); anything else goes to the normal Describe It reader, and what that
+ * can't read either is reported back as "not understood". applyEdits() then changes a copy of the item's
+ * data: the original is never touched.
+ */
+
+/* -------------------------------------------- */
+/*  Vocabulary                                  */
+/* -------------------------------------------- */
+
+// "Make / build / copy / start from / based on … the X"
+const LEAD = new RegExp("^(?:(?:ok(?:ay)?|so|hey|now|please|pls),?\\s+)*"
+  + "(?:(?:can|could|would|will) you\\s+(?:please\\s+)?|i(?:'d| would)? (?:want|need|like|love)(?: you)?(?: to)?\\s+|let'?s\\s+|let me (?:have|get)\\s+|i'?m looking for\\s+|i'?d like\\s+|we need\\s+|time to\\s+)?"
+  + "(?:make|create|build|craft|forge|design|generate|produce|give me|get me|hand me|i want|i need|i'?d like|i would like|i'?d love|copy|clone|duplicate|replicate|mirror|"
+  + "use|take|grab|start (?:from|with|off with)|begin (?:from|with)|work (?:from|off)|go (?:from|off)|"
+  + "modify|edit|alter|adapt|tweak|adjust|change|update|revise|remake|redo|rework|rebuild|reskin|refit|retool|remodel|customi[sz]e|personali[sz]e|"
+  + "homebrew|spin on|riff on|twist on|"
+  + "base (?:it|this|one|the item|mine)? ?(?:on|off(?: of)?)|based (?:on|off(?: of)?)|"
+  + "(?:something|one|an? item|a weapon|an? armou?r)? ?(?:like|similar to|same as|just like|modeled (?:on|after)|patterned (?:on|after)|inspired by)|"
+  + "(?:an?|my|our) (?:version|variant|variation|copy|clone|take|spin|edit|remix|homebrew) (?:of|on)|"
+  + "(?:a |an )?(?:new|custom|modified|altered|homebrew(?:ed)?|alternate|alternative) (?:version|variant|variation|take) (?:of|on)|"
+  + "another)\\b\\s*");
+
+const ARTICLE = "(?:the|a|an|my|our|your|that|this|its|it'?s|their)\\s+";
+
+// Words that split the request into changes ("but", "except", "however" …).
+const HARD_SEP = /\s*(?:[;.!?]+|\s+-+\s+|—|–|\bbut(?:\s+(?:also|then|instead|with))?\b|\bexcept(?:\s+(?:that|for|with))?\b|\bexcepting\b|\bhowever\b|\balthough\b|\bthough\b|\byet\b|\bwhereas\b|\bonly\s+(?:that|with)\b|\bsave (?:that|for)\b|\bapart from\b|\baside from\b|\bbesides\b|\bas well as\b|\balong with\b|\btogether with\b|\bin addition(?:,|\s+to that)?\b|\badditionally\b|\balso\b|\bplus\b|\bthen\b|\bafter that\b|\bon top of that\b|\bwith the exception that\b|\bunlike the original\b|\bother than that\b)\s*/i;
+
+// Clause openers: a "," or "and" only splits the request when one of these follows it.
+const CLAUSE_START = "(?:change|changing|swap|swapping|switch|replace|replacing|turn|convert|transform|exchange|substitute|trade|set|update|"
+  + "upgrade|downgrade|raise|lower|increase|decrease|reduce|boost|bump|drop|up|buff|nerf|improve|weaken|strengthen|double|halve|cut|make|"
+  + "remove|removing|delete|take|get|strip|eliminate|lose|ditch|omit|exclude|leave|scrap|nix|discard|erase|skip|forget|kill|disable|"
+  + "add|adding|give|giving|include|grant|append|attach|put|imbue|infuse|enchant|bestow|tack|throw|equip|"
+  + "call|name|rename|dub|title|label|christen|it|its|it's|the|this|that|have|has|now|no|without|require|requires|needs?|"
+  + "deals?|does|uses?|let|allow|keep|instead|rarity|dc|save|minus|sans|without|with|w/o|lacking|except|excluding|including|plus)\\b";
+const SOFT_SEP = new RegExp(`\\s*(?:,\\s*(?:and\\s+|&\\s+)?|\\s+and\\s+|\\s+&\\s+)(?=${CLAUSE_START})`, "i");
+
+// Change verbs: "change / swap / replace X with/to/for Y".
+const CHANGE = "(?:change|changes|changing|swap(?: out)?|swaps|swapping|switch(?: out)?|switches|replace|replaces|replacing|turn|turns|"
+  + "convert|converts|transform|transforms|exchange|exchanges|substitute|substitutes|trade(?: out)?|trades|make|makes|set|sets|update|updates|"
+  + "upgrade|upgrades|downgrade|downgrades|raise|raises|lower|lowers|increase|increases|decrease|decreases|reduce|reduces|boost|boosts|"
+  + "bump(?: up| down)?|bumps|drop|drops|up|buff|nerf|improve|improves|weaken|strengthen|alter|alters|modify|modifies|move|adjust|adjusts|"
+  + "tweak|revise|redo|rework|reskin|go|goes)";
+const INTO = "(?:to|into|for|with|by|as|over to|out for|to be|so (?:it|that it)(?:'s| is| becomes)|so it'?s)";
+const INSTEAD = "(?:instead of|in place of|rather than|in lieu of|replacing|over|not|and not|as opposed to|as a replacement for|in exchange for)";
+const BECOMES = "(?:becomes?|is now|are now|is|are|turns? into|changes? (?:to|into)|changed (?:to|into)|(?:is|are|gets?) (?:replaced|swapped|switched|exchanged|substituted|traded|changed|converted|turned) (?:by|with|for|to|into)|switch(?:es)? to|now|will be|should be|shall be|=)";
+
+const REMOVE = "(?:remove|removes|removing|delete|deletes|drop|drops|take (?:out|away|off)|takes (?:out|away|off)|get rid of|gets rid of|"
+  + "strip(?: out| away| off)?|cut(?: out)?|eliminate|eliminates|lose|loses|ditch|omit|omits|exclude|excludes|leave out|leave off|"
+  + "scrap|nix|discard|erase|skip|forget|kill|disable|disables|deactivate|ignore|axe|purge|no longer (?:has|have|grants?|gives?|includes?|comes? with)|"
+  + "doesn'?t (?:have|get|include|come with|grant|need)|does not (?:have|get|include|come with|grant|need)|don'?t (?:include|need|want)|"
+  + "without|minus|no|lacks?|lacking|sans|less|w/o)";
+const REMOVED = "(?:is|are|gets?|got|should be|will be|has been|have been)\\s+(?:removed|deleted|dropped|gone|cut|scrapped|eliminated|taken out|stripped|omitted|disabled|left out)";
+const FLUFF = "(?:\\s+(?:feature|features|ability|abilities|property|properties|power|powers|option|options|mode|modes|button|buttons|action|actions|activity|activities|effect|effects|part|parts|function|functions|section|sections|benefit|benefits|trait|traits|form|forms|use|uses|thing|bit|stuff|entirely|completely|altogether|too|as well))*";
+
+const ADD = "(?:add|adds|adding|give(?: it| this| the item| them)?|gives|giving|include|includes|including|grant(?: it)?|grants|granting|append|attach|"
+  + "put(?: in| on)?|imbue(?: it)? with|infuse(?: it)? with|enchant(?: it)? with|bestow|tack on|throw in|toss in|slap on|bolt on|equip(?: it)? with|"
+  + "let (?:it|the wielder|the wearer|the user|you) (?:have|get|gain)|allow (?:it|the wielder|the wearer|you) to have|"
+  + "(?:it )?(?:also |now |additionally )?(?:has|have|gets|get|gains|gain|grants|gives|comes with|provides|offers|bestows|confers)|"
+  + "with|plus|and|having|that has|that gives|that grants|which (?:has|gives|grants)|new)";
+
+const RENAME = new RegExp("^(?:and\\s+)?(?:(?:call|name|rename|re-?name|dub|title|label|christen|brand|designate)(?:\\s+(?:it|this|the item|the new item|the weapon|the armou?r|the rod|the staff|the wand|the ring|the cloak|the new one|that))?(?:\\s+(?:to|as))?"
+  + "|(?:it(?:'s| is| will be| should be)?|which is|this is|to be)\\s+(?:called|named|titled|known as|dubbed|labell?ed)"
+  + "|(?:its|the|a)\\s+(?:new\\s+)?name\\s*(?:is|becomes|will be|should be|to|of|:|=)?"
+  + "|named|called|titled|known as|dubbed|labell?ed)\\s+[\"“'‘]?(.+?)[\"”'’]?$", "i");
+
+const NUMBER_WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11,
+  twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, fifty: 50 };
+const NUM = `(\\d+|${Object.keys(NUMBER_WORDS).join("|")})`;
+const num = s => s === undefined || s === null ? null : /^\d+$/.test(s) ? Number(s) : NUMBER_WORDS[String(s).toLowerCase()] ?? null;
+
+const RARITIES = [["very rare", "veryRare"], ["veryrare", "veryRare"], ["uncommon", "uncommon"], ["common", "common"], ["rare", "rare"],
+  ["legendary", "legendary"], ["artifact", "artifact"], ["artefact", "artifact"], ["mundane", ""], ["nonmagical", ""], ["non-magical", ""]];
+const RARITY_RE = /\b(very[ -]?rare|uncommon|common|rare|legendary|artifact|artefact)\b/;
+
+const PERIODS = [[/\bdawn|sunrise|daybreak|morning\b/, "dawn"], [/\bdusk|sunset|nightfall|evening\b/, "dusk"], [/\bmidnight|day|daily|24 hours\b/, "day"],
+  [/\blong rest\b/, "lr"], [/\bshort rest\b/, "sr"], [/\bturn\b/, "turn"], [/\bround\b/, "round"]];
+
+const DICE = "(\\d*d\\d+(?:\\s*[+-]\\s*\\d+)?)";
+const esc = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Lower-case, straight quotes, one space. */
+export function normalize(text) {
+  return String(text ?? "").normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[’‘]/g, "'").replace(/[“”]/g, "\"")
+    .replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** "Longsword, +1" / "+1 Longsword" / "Armor of Resistance (Fire)" -> forms a user might type. */
+function nameForms(name) {
+  const n = normalize(name).replace(/[()]/g, " ").replace(/\s*,\s*/g, " ").replace(/\s+/g, " ").trim();
+  const forms = new Set([n]);
+  const plus = n.match(/^(.*?) \+(\d)$/);
+  if ( plus ) { forms.add(`+${plus[2]} ${plus[1]}`); forms.add(`${plus[1]} +${plus[2]}`); }
+  forms.add(n.replace(/-/g, " "));
+  forms.add(n.replace(/'/g, ""));
+  return [...forms].filter(f => f.length >= 3);
+}
+
+/* -------------------------------------------- */
+/*  Finding the item to start from              */
+/* -------------------------------------------- */
+
+/**
+ * The longest item name at the start of `text` (after any lead-in words).
+ * @returns {{entry: object, end: number}|null}
+ */
+function itemAt(text, index) {
+  let best = null;
+  const body = text.replace(new RegExp(`^${ARTICLE}`), "");
+  const shift = text.length - body.length;
+  for ( const entry of index ) {
+    for ( const form of entry._forms ?? (entry._forms = nameForms(entry.name)) ) {
+      if ( !body.startsWith(form) ) continue;
+      const after = body.charAt(form.length);
+      if ( after && /[a-z0-9]/.test(after) && !(after === "s" && !/[a-z0-9]/.test(body.charAt(form.length + 1) || " ")) ) continue;
+      if ( !best || form.length > best.len ) best = { entry, len: form.length, end: shift + form.length + (after === "s" ? 1 : 0) };
+    }
+  }
+  return best;
+}
+
+/**
+ * Is this a request to start from an existing item? Finds the item and splits off the changes.
+ * @param {string} raw            What the user wrote.
+ * @param {object} ctx
+ * @param {object[]} ctx.itemIndex  Existing items that can be copied: {name, uuid, type}.
+ * @returns {{base: object, rest: string, restRaw: string}|null}
+ */
+export function findStartItem(raw, { itemIndex=[] }={}) {
+  if ( !itemIndex.length ) return null;
+  const text = normalize(raw);
+  const lead = text.match(LEAD);
+  const start = lead ? lead[0].length : 0;
+  const hit = itemAt(text.slice(start), itemIndex);
+  if ( !hit ) return null;
+  const end = start + hit.end;
+  const rest = text.slice(end).trim();
+  // Without a lead-in ("make", "copy" …) the name alone must be followed by a change, or be the whole request.
+  if ( !lead && rest && !/^(?:[,;:.!?-]|—|–|but\b|except\b|with\b|without\b|only\b|and\b|where\b|that\b|which\b|however\b|though\b|minus\b|plus\b|sans\b|w\/o\b|\()/.test(rest) ) return null;
+  // Same position in the original text, to keep the capitals of new names.
+  const restRaw = sliceRaw(raw, text.length - rest.length);
+  return { base: hit.entry, rest, restRaw };
+}
+
+/** The original-case tail of `raw` that matches the last `n` characters of its normalized form. */
+function sliceRaw(raw, from) {
+  const norm = normalize(raw);
+  const tail = norm.slice(from);
+  // Walk back through the raw text to the same number of normalized characters.
+  const compact = String(raw).replace(/\s+/g, " ").trim();
+  return compact.length === norm.length ? compact.slice(from) : tail;
+}
+
+/* -------------------------------------------- */
+/*  Reading the changes                         */
+/* -------------------------------------------- */
+
+/** Split the changes on "but", "except", ";" … and on ", and"/"and" when a new instruction follows. */
+export function splitClauses(text, listWords=[]) {
+  const out = [];
+  const listRe = listWords.length ? new RegExp(`^(?:or\\s+|and\\s+)?(?:${listWords.map(esc).join("|")})\\b`, "i") : null;
+  for ( const part of String(text).split(HARD_SEP) ) {
+    // Commas split too, unless what follows continues a list ("fire, cold and lightning damage").
+    const segs = [];
+    for ( const seg of part.split(/\s*,\s*/) ) {
+      if ( segs.length && (!seg.trim() || (listRe && listRe.test(seg.trim())) || /^\d/.test(seg.trim())) ) segs[segs.length - 1] += `, ${seg}`;
+      else segs.push(seg);
+    }
+    for ( const seg of segs ) for ( const piece of seg.split(SOFT_SEP) ) {
+      const c = piece.replace(/^[\s,:()-]+|[\s,:()-]+$/g, "").replace(/^(?:and|&|with|only|where|that|which|so|to|it should|it'?ll|it will|just|please|maybe|i want(?: it)? to|i want|i'?d like(?: it)? to|let'?s)\s+/i, "").trim();
+      // A clause that is only "it" / "this" (left over from "it also grants …") says nothing.
+      if ( c && !/^(?:it|this|that|they|them|it'?s|its|and|so|then|now|too|as well)$/i.test(c) ) out.push(c);
+    }
+  }
+  return out;
+}
+
+/**
+ * Read the changes in a request.
+ * @param {string} rest        The request after the item name (lower case).
+ * @param {string} restRaw     The same text with its original capitals.
+ * @param {object} vocab
+ * @param {string[]} vocab.weapons      Base weapon names (lower case).
+ * @param {string[]} vocab.damageTypes  Damage type names (lower case).
+ * @returns {{edits: object[], other: string[]}}  `other`: clauses for the normal Describe It reader.
+ */
+export function parseEdits(rest, restRaw, { weapons=[], damageTypes=[] }={}) {
+  const listWords = [...damageTypes, "saving", "ability", "attack", "damage", "skill", "checks", "rolls", "or", "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"];
+  // "50,000 gp" is one number, not two clauses.
+  const thousands = t => String(t).replace(/(\d),(?=\d{3}\b)/g, "$1");
+  const clauses = splitClauses(thousands(rest), listWords);
+  const rawClauses = splitClauses(thousands(restRaw), listWords);
+  const edits = [], other = [];
+  clauses.forEach((c, i) => {
+    const found = readClause(c, rawClauses[i] ?? c, { weapons, damageTypes });
+    if ( found.length ) edits.push(...found.map(e => ({ ...e, clause: c })));
+    else other.push(rawClauses[i] ?? c);
+  });
+  return { edits, other };
+}
+
+function readClause(c, raw, { weapons, damageTypes }) {
+  const out = [];
+  let m;
+
+  // --- Name ---
+  if ( (m = c.match(RENAME)) ) {
+    const r = raw.match(RENAME);
+    const name = (r?.[1] ?? m[1]).replace(/[.!]+$/, "").trim();
+    if ( name ) return [{ kind: "name", name, label: `Name: ${titleCase(name)}`, value: titleCase(name) }];
+  }
+
+  // --- Attunement (can share a clause with other changes) ---
+  const col = [];
+  if ( /\battun/.test(c) ) {
+    if ( /\b(?:doesn'?t|does not|don'?t|do not|won'?t|will not|shouldn'?t|should not|no longer|never|not|without|no)\s+(?:\w+\s+)?(?:require|requires|need|needs|demand|demands|call for|have|use)?\s*(?:\w+\s+)?attun/.test(c)
+      || new RegExp(`\\b(?:${REMOVE}|optional|unnecessary|no need|anyone can)\\b[^.]*attun`).test(c) || new RegExp(`attun\\w*\\s+${REMOVED}`).test(c)
+      || /attun\w*\s+(?:is\s+)?(?:not required|not needed|optional|unnecessary)/.test(c) ) col.push({ kind: "attunement", value: "", label: "No attunement" });
+    else if ( /\b(?:requir|need|must|demand|call for|calls for|add|with|have|has|make it)/.test(c) ) col.push({ kind: "attunement", value: "required", label: "Requires attunement" });
+  }
+  else if ( /\banyone can use\b|\bno one needs to attune\b/.test(c) ) col.push({ kind: "attunement", value: "", label: "No attunement" });
+
+  // --- Removing a part ---
+  const rem = c.match(new RegExp(`^(?:${REMOVE})\\s+(?:${ARTICLE}|any\\s+|all\\s+|of\\s+(?:the|its)\\s+)*(.+?)${FLUFF}$`))
+    ?? c.match(new RegExp(`^(?:${ARTICLE})?(.+?)${FLUFF}\\s+${REMOVED}$`))
+    ?? c.match(new RegExp(`^(?:${ARTICLE})?(.+?)${FLUFF}\\s+(?:isn'?t|aren'?t|is not|are not) (?:there|included|needed|wanted)$`));
+  if ( rem && !col.length ) {
+    const what = rem[1].replace(new RegExp(`${FLUFF}$`), "").trim();
+    if ( /\b(?:to|into|at)\s+\+?\d/.test(what) ) { /* "drop the bonus to +2" is a change, not a removal */ }
+    else if ( /^(?:the )?(?:magic(?:al)? )?(?:\+\d+ )?bonus|^\+\d+$|^enhancement/.test(what) ) return [{ kind: "bonus", value: 0, label: "Magic bonus: none" }];
+    else if ( /^(?:charges?|uses?|limited uses?)$/.test(what) ) return [{ kind: "charges", value: null, label: "No charges" }];
+    else if ( /^(?:the )?rarity$/.test(what) ) return [{ kind: "rarity", value: "", label: "Rarity: none" }];
+    else if ( what && !/^(?:it|this|that|them)$/.test(what) ) return [{ kind: "remove", target: what, label: `Remove: ${what}` }];
+  }
+
+  // --- Weapon swap: "change the battleaxe head to a greataxe", "a greataxe instead of the battleaxe" ---
+  const wForm = w => {
+    const m = w.match(/^([a-z]{3,})(axe|sword|hammer|bow|club|star|staff|pick|spear|blade|mace|arm)$/);
+    return m ? `${esc(m[1])}[ -]?${m[2]}` : esc(w).replace(/\\ /g, "[ -]?");
+  };
+  const W = weapons.length ? `(${[...weapons].sort((a, b) => b.length - a.length).map(wForm).join("|")})(?:e?s)?` : null;
+  const WPART = "(?:\\s+(?:head|heads|blade|blades|form|forms|mode|modes|option|setting|shape|version|part|end|point|tip|edge|configuration|function|button|attack|attacks))?";
+  if ( W ) {
+    const pair = pickPair(c, W + WPART, W + WPART);
+    if ( pair ) return [{ kind: "weapon", from: canon(pair.from, weapons), to: canon(pair.to, weapons), label: `Weapon: ${canon(pair.from, weapons)} → ${canon(pair.to, weapons)}` }];
+    // "make it a greataxe", "turn it into a greataxe", "as a greataxe" (the item's own weapon)
+    if ( (m = c.match(new RegExp(`^(?:${CHANGE}\\s+(?:it|this|the (?:item|weapon))\\s+${INTO}|(?:it )?${BECOMES}|it(?:'s| is)(?: now)?|as|use|uses)\\s+(?:an?\\s+|the\\s+)?${W}${WPART}$`))) )
+      return [{ kind: "weapon", from: "", to: canon(m[1], weapons), label: `Weapon: → ${canon(m[1], weapons)}` }];
+  }
+
+  // --- Damage type swap ---
+  const D = damageTypes.length ? `(${damageTypes.map(esc).join("|")})(?:\\s+damage)?` : null;
+  if ( D ) {
+    const pair = pickPair(c, D, D);
+    if ( pair ) return [{ kind: "damageType", from: pair.from.replace(/ damage$/, ""), to: pair.to.replace(/ damage$/, ""), label: `Damage: ${pair.from.replace(/ damage$/, "")} → ${pair.to.replace(/ damage$/, "")}` }];
+    if ( (m = c.match(new RegExp(`^(?:(?:it |the (?:extra |bonus |additional )?damage )?(?:deals?|does|inflicts?|causes?|uses?|is|becomes?|now deals?|deal|do)|(?:${CHANGE}) (?:the |its )?(?:extra |bonus |additional )?(?:damage(?: type)?|element|energy)(?: type)? ${INTO}|make (?:it|the (?:extra |bonus |additional )?damage)|(?:the )?(?:damage|element|energy)(?: type)? ${BECOMES})\\s+${D}$`))) )
+      return [{ kind: "damageType", from: "", to: m[1], label: `Damage: → ${m[1]}` }];
+  }
+
+  // --- Damage dice: "3d6 instead of 2d6", "increase the fire damage to 3d6" ---
+  {
+    const pair = pickPair(c, DICE + "(?:\\s+(?:damage|dice))?", DICE + "(?:\\s+(?:damage|dice))?");
+    if ( pair ) return [{ kind: "dice", from: pair.from.replace(/\s+/g, "").replace(/\s*(?:damage|dice)$/, ""), to: pair.to.replace(/\s+/g, "").replace(/\s*(?:damage|dice)$/, ""), type: "", label: `Damage dice: ${pair.from.replace(/\s*(?:damage|dice)$/, "")} → ${pair.to.replace(/\s*(?:damage|dice)$/, "")}` }];
+    const T = damageTypes.length ? `(${damageTypes.map(esc).join("|")})` : null;
+    const typed = T ? c.match(new RegExp(`^(?:${CHANGE})\\s+(?:the |its )?(?:extra |bonus |additional )?${T}(?:\\s+damage)?(?:\\s+dice)?\\s+${INTO}\\s+${DICE}`)) : null;
+    if ( typed ) return [{ kind: "dice", from: "", to: typed[2].replace(/\s+/g, ""), type: typed[1], label: `${cap(typed[1])} damage: → ${typed[2].replace(/\s+/g, "")}` }];
+  }
+
+  // --- Save DC ---
+  if ( /\bdc\b|\bdifficulty class\b|\bsave (?:difficulty|target)\b/.test(c) ) {
+    const n = lastTarget(c);
+    if ( n !== null ) col.push({ kind: "dc", value: n, label: `Save DC: ${n}` });
+  }
+
+  // --- Charges and recharging ---
+  if ( (m = c.match(/\b(regains?|recovers?|recharges?|restores?|replenish(?:es)?|gets? back|refills?|regenerates?|renews?|resets?|refreshes|recoups?)\b(.*)$/)) && /\bcharges?|\buses?|\bdawn|\bdusk|\bday|\brest|\bdaily|\bsunrise|\bsunset|\bmidnight/.test(c) ) {
+    const tail = m[2];
+    const amount = tail.match(new RegExp(`\\b(all(?: of (?:its|their|the))?(?: expended| spent| used)?|${DICE}|${NUM})\\b`));
+    let formula = "";
+    if ( amount ) formula = /^all/.test(amount[1]) ? "" : (amount[2] ?? String(num(amount[3]) ?? ""));
+    const period = PERIODS.find(([re]) => re.test(tail))?.[1] ?? "";
+    if ( period ) out.push({ kind: "recovery", period, formula: formula.replace(/\s+/g, ""), label: `Recharges ${formula ? formula.replace(/\s+/g, "") : "all"} ${periodWord(period)}` });
+  }
+  {
+    // "10 charges", "charges to 10", "maximum of 10 charges" (before any "regains …").
+    const head = c.split(/\b(?:regains?|recovers?|recharges?|restores?|replenish(?:es)?|gets? back|refills?|regenerates?)\b/)[0];
+    const n = head.match(new RegExp(`\\b${NUM}\\s+(?:max(?:imum)?\\s+)?(?:charges?|uses?)\\b`))
+      ?? head.match(new RegExp(`(?:charges?|uses?)\\b[^0-9]*?\\b(?:to|of|is|are|=|becomes?|at|:)\\s+${NUM}\\b`))
+      ?? head.match(new RegExp(`\\bmax(?:imum)?\\s+(?:of\\s+)?${NUM}\\s+charges?`));
+    if ( n && num(n[1]) !== null ) out.unshift({ kind: "charges", value: num(n[1]), label: `Charges: ${num(n[1])}` });
+  }
+  col.push(...out);
+
+  // --- Magic bonus: "+2 instead of +3", "make it +1", "raise the bonus to +2" ---
+  if ( !/\b(?:ac|armou?r class|saving throws?|saves?|initiative|speed|skill|checks?|spell attack|spell save|perception|stealth)\b/.test(c) ) {
+    const pair = pickPair(c, "\\+\\s?(\\d)", "\\+\\s?(\\d)");
+    if ( pair ) col.push({ kind: "bonus", value: Number(pair.to.replace(/\D/g, "")), label: `Magic bonus: +${pair.to.replace(/\D/g, "")}` });
+    else if ( (m = c.match(/^(?:(?:make|set|turn|change|upgrade|downgrade|bump|raise|lower|increase|decrease|reduce|drop|boost|improve|it(?:'s| is| becomes| should be| will be)?)(?: it| the (?:magic(?:al)? |enhancement )?bonus| its (?:magic(?:al)? |enhancement )?bonus)?(?: up| down)?(?: to| into)?(?: a| an)?\s*|(?:a|an)\s+|(?:the |its )?(?:magic(?:al)? |enhancement )?bonus (?:is |becomes |of |to |=\s*)?|)\+\s?(\d)(?:\s+(?:weapon|item|armou?r|version|bonus|magic(?: item| weapon)?|enchantment))?(?=$|\s+and\b|,)/)) )
+      col.push({ kind: "bonus", value: Number(m[1]), label: `Magic bonus: +${m[1]}` });
+    else if ( (m = c.match(/\b(?:magic(?:al)?|enhancement|attack and damage)? ?bonus\b.*?\b(?:to|of|is|becomes|=)\s*\+?\s?(\d)\b/)) )
+      col.push({ kind: "bonus", value: Number(m[1]), label: `Magic bonus: +${m[1]}` });
+  }
+
+  // --- Rarity ---
+  const rarityPair = RARITY_RE.test(c) ? pickPair(c, RARITY_RE.source.replace(/^\\b|\\b$/g, ""), RARITY_RE.source.replace(/^\\b|\\b$/g, "")) : null;
+  if ( (m = c.match(RARITY_RE)) && (rarityPair || /^(?:make|set|turn|change|bump|upgrade|downgrade|raise|lower|it(?:'s| is| becomes| should be| will be)?|now|rarity|the rarity|its rarity|as an?|an?)\b/.test(c) || c === m[0] || /\brarity\b/.test(c) || new RegExp(`(?:^|\\band\\s+|,\\s*)(?:an?\\s+)?${esc(m[1])}(?:\\s+(?:item|weapon|rarity))?\\s*(?:$|,|\\band\\b)`).test(c)) ) {
+    const pair = pickPair(c, RARITY_RE.source.replace(/^\\b|\\b$/g, ""), RARITY_RE.source.replace(/^\\b|\\b$/g, ""));
+    const word = (pair?.to ?? m[1]).replace(/[ -]/g, "");
+    const key = RARITIES.find(([w]) => w.replace(/[ -]/g, "") === word)?.[1];
+    if ( key !== undefined ) col.push({ kind: "rarity", value: key, label: `Rarity: ${cap((pair?.to ?? m[1]).replace("veryrare", "very rare"))}` });
+  }
+  else if ( /^(?:make it |it(?:'s| is) |now )?(?:mundane|non-?magical|not magic(?:al)?)$/.test(c) ) col.push({ kind: "rarity", value: "", label: "Not magical" });
+
+  // --- Price ---
+  if ( (m = c.match(/\b(?:costs?|worth|prices?d?|values?d?|sells? for|buy(?:s)? for|is valued at)\b[^0-9]*([\d,]+)\s*(pp|gp|ep|sp|cp|gold|silver|copper|platinum|electrum)?/)) ) {
+    const den = { gold: "gp", silver: "sp", copper: "cp", platinum: "pp", electrum: "ep" }[m[2]] ?? m[2] ?? "gp";
+    col.push({ kind: "price", value: Number(m[1].replace(/,/g, "")), currency: den, label: `Price: ${m[1]} ${den}` });
+  }
+
+  return col;
+}
+
+/**
+ * "change A to B", "replace A with B", "swap A for B", "B instead of A", "A becomes B", "use B rather than A".
+ * @returns {{from: string, to: string}|null}
+ */
+function pickPair(c, A, B) {
+  // A and B each hold exactly one capture group.
+  const art = `(?:${ARTICLE}|(?:the |its |it'?s |their |a |an )?(?:extra |bonus |additional |magic(?:al)? |normal |base |current |original |existing |default )*)`;
+  const g = (m, i) => String(m[i] ?? "").trim();
+  let m;
+  if ( (m = c.match(new RegExp(`\\b${CHANGE}(?:\\s+(?:out|up|down|over))?\\s+${art}${A}.*?\\s+${INTO}\\s+${art}${B}`))) ) return { from: g(m, 1), to: g(m, 2) };
+  if ( (m = c.match(new RegExp(`${art}${B}\\s+${INSTEAD}\\s+${art}${A}`))) ) return { from: g(m, 2), to: g(m, 1) };
+  if ( (m = c.match(new RegExp(`${art}${A}.*?\\s+${BECOMES}\\s+(?:now\\s+)?${art}${B}`))) ) return { from: g(m, 1), to: g(m, 2) };
+  if ( (m = c.match(new RegExp(`\\bmake\\s+${art}${A}\\s+(?:an?\\s+|the\\s+|into\\s+(?:an?\\s+)?)?${B}(?:\\s|$)`))) && g(m, 1) !== g(m, 2) ) return { from: g(m, 1), to: g(m, 2) };
+  if ( (m = c.match(new RegExp(`\\b(?:from|of)\\s+${art}${A}\\s+(?:to|into)\\s+${art}${B}`))) ) return { from: g(m, 1), to: g(m, 2) };
+  if ( (m = c.match(new RegExp(`${A}\\s*(?:->|→|=>|>)\\s*${B}`))) ) return { from: g(m, 1), to: g(m, 2) };
+  return null;
+}
+
+/** The number a clause sets something to: "to 17", "17 instead of 15", "becomes 17", "DC 17". */
+function lastTarget(c) {
+  let m;
+  if ( (m = c.match(new RegExp(`\\b${NUM}\\s+${INSTEAD}\\s+\\d+`))) ) return num(m[1]);
+  if ( (m = c.match(new RegExp(`\\b(?:to|into|becomes?|is|of|=|at|:)\\s+(?:a\\s+)?(?:dc\\s+)?${NUM}\\b(?!.*\\b(?:to|into|becomes?|is)\\s+\\d)`))) ) return num(m[1]);
+  if ( (m = c.match(new RegExp(`\\bdc\\s*${NUM}\\b`))) ) return num(m[1]);
+  if ( (m = c.match(new RegExp(`\\b${NUM}\\s+dc\\b`))) ) return num(m[1]);
+  return null;
+}
+
+const canon = (s, list) => {
+  const t = normalize(s).replace(/\s+(?:head|heads|blade|blades|form|forms|mode|modes|option|setting|shape|version|part|end|point|tip|edge|configuration|function|button|attack|attacks)$/, "");
+  return list.find(w => w === t || `${w}s` === t || `${w}es` === t || w.replace(/ /g, "") === t.replace(/[ -]/g, "")) ?? t;
+};
+const cap = s => String(s).charAt(0).toUpperCase() + String(s).slice(1);
+const titleCase = s => /[A-Z]/.test(s) ? cap(s) : String(s).replace(/\b([a-z])/g, (x, c, i) => (i && /^(?:of|the|and|a|an|in|on|to)\b/.test(s.slice(i)) ? c : c.toUpperCase()));
+const periodWord = p => ({ dawn: "at dawn", dusk: "at dusk", day: "each day", lr: "on a long rest", sr: "on a short rest", turn: "each turn", round: "each round" })[p] ?? p;
+
+/* -------------------------------------------- */
+/*  Changing the item                           */
+/* -------------------------------------------- */
+
+const PROP_NAMES = { amm: "Ammunition", fin: "Finesse", fir: "Firearm", hvy: "Heavy", lgt: "Light", lod: "Loading", rch: "Reach", rel: "Reload", ret: "Returning", spc: "Special", thr: "Thrown", two: "Two-Handed", ver: "Versatile" };
+const WEAPON_PROPS = new Set(["amm", "fin", "fir", "foc", "hvy", "lgt", "lod", "rch", "rel", "ret", "spc", "thr", "two", "ver"]);
+const keepCase = (from, to) => from === from.toUpperCase() && from.length > 1 ? to.toUpperCase()
+  : /^[A-Z]/.test(from) ? to.replace(/\b([a-z])/g, c => c.toUpperCase()) : to.toLowerCase();
+
+/** Replace text in HTML outside of tags. */
+function replaceInText(html, re, fn) {
+  return String(html ?? "").split(/(<[^>]*>)/).map(part => part.startsWith("<") ? part : part.replace(re, fn)).join("");
+}
+/** Replace a word (and its plural), keeping its capitals and fixing "a"/"an" in front of it. */
+function swapWord(html, from, to) {
+  const re = new RegExp(`\\b(an?\\s+(?:(?:magic|magical|\\+\\d)\\s+)*)?(${esc(from).replace(/\\ /g, "[ -]?")})(e?s)?\\b`, "gi");
+  return replaceInText(html, re, (all, article, word, plural) => {
+    let a = article ?? "";
+    if ( a ) {
+      const between = a.replace(/^an?\s+/i, "");
+      const next = between || to;
+      const an = /^[aeiou]/i.test(next) && !/^(?:one|uni|use|eu)/i.test(next);
+      a = `${/^A/.test(a) ? (an ? "An" : "A") : (an ? "an" : "a")} ${between}`;
+    }
+    return `${a}${keepCase(word, to)}${plural ? (/(s|x|ch|sh)$/i.test(to) ? "es" : "s") : ""}`;
+  });
+}
+const textOf = html => String(html ?? "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const blocks = html => [...String(html ?? "").matchAll(/<(p|li|tr|h[1-6]|div)\b[^>]*>[\s\S]*?<\/\1>/gi)].map(m => ({ html: m[0], index: m.index, text: textOf(m[0]) }));
+/** "Button 2", "Drain Life": the bold heading of a description paragraph. */
+function headingOf(block) {
+  const m = block.html.match(/<(strong|b|em|i)\b[^>]*>([\s\S]*?)<\/\1>/i);
+  const t = textOf(m?.[2] ?? "").replace(/[.:]+$/, "").trim();
+  if ( t && t.length <= 40 ) return t;
+  const lead = block.text.match(/^([A-Z][\w' ]{1,30}?)[.:]\s/);
+  return lead?.[1] ?? "";
+}
+const words = s => normalize(s).replace(/[^a-z0-9 ]+/g, " ").split(" ").filter(w => w && !["the", "a", "an", "of", "its", "it", "rod", "item"].includes(w));
+const sameDice = (part, dice) => part && dice && Number(part.number) === Number(dice.number) && Number(part.denomination) === Number(dice.denomination);
+const partTypes = p => Array.isArray(p?.types) ? p.types : [...(p?.types ?? [])];
+const activitiesOf = data => {
+  const acts = data.system?.activities ?? {};
+  return Array.isArray(acts) ? acts.map(a => [a._id, a]) : Object.entries(acts);
+};
+
+/**
+ * Change a copy of an item's data.
+ * @param {object} source    The item's data (`item.toObject()`); not changed.
+ * @param {object[]} edits   From parseEdits().
+ * @param {object} helpers
+ * @param {Function} [helpers.weapon]  async (name) => the base weapon's data, for weapon swaps.
+ * @returns {Promise<{data: object, log: string[], problems: string[]}>}
+ */
+export async function applyEdits(source, edits, { weapon=async () => null }={}) {
+  const data = structuredClone(source);
+  data.system ??= {};
+  data.system.description ??= { value: "", chat: "" };
+  const log = [], problems = [];
+  let html = String(data.system.description.value ?? "");
+  const acts = () => activitiesOf(data);
+
+  for ( const e of edits ) {
+    switch ( e.kind ) {
+      case "name": data.name = e.value; log.push(`Named "${e.value}".`); break;
+
+      case "rarity": data.system.rarity = e.value; log.push(e.value ? `Rarity set to ${e.label.replace(/^Rarity: /, "")}.` : "Made non-magical."); break;
+
+      case "attunement":
+        data.system.attunement = e.value;
+        if ( !e.value ) data.system.attuned = false;
+        html = replaceInText(html, /\s*\((?:requires|requiring) attunement[^)]*\)/gi, "");
+        log.push(e.value ? "Requires attunement." : "No longer requires attunement.");
+        break;
+
+      case "price": data.system.price = { value: e.value, denomination: e.currency }; log.push(`Price set to ${e.value} ${e.currency}.`); break;
+
+      case "bonus": {
+        const armor = data.type === "equipment" && data.system.armor && (data.system.armor.value || data.system.type?.value === "shield");
+        const old = Number(armor ? data.system.armor.magicalBonus : data.system.magicalBonus) || 0;
+        if ( armor ) data.system.armor.magicalBonus = e.value;
+        else data.system.magicalBonus = e.value;
+        if ( old && e.value ) html = replaceInText(html, new RegExp(`\\+\\s?${old}(?=\\s+(?:bonus|to\\b))`, "g"), `+${e.value}`);
+        log.push(`Magic bonus +${old} → +${e.value}.`);
+        break;
+      }
+
+      case "dc": {
+        const olds = new Set();
+        for ( const [, a] of acts() ) {
+          const dc = a.save?.dc;
+          if ( !dc ) continue;
+          if ( !dc.calculation || /^\d+$/.test(String(dc.formula ?? "")) ) { if ( dc.formula ) olds.add(String(dc.formula)); dc.calculation = ""; dc.formula = String(e.value); }
+        }
+        for ( const o of olds ) html = replaceInText(html, new RegExp(`\\bDC\\s*${o}\\b`, "g"), `DC ${e.value}`);
+        if ( olds.size ) log.push(`Save DC ${[...olds].join("/")} → ${e.value}.`);
+        else problems.push(`No saving throw with a fixed DC to change to ${e.value}.`);
+        break;
+      }
+
+      case "charges": {
+        data.system.uses ??= {};
+        const old = data.system.uses.max;
+        data.system.uses.max = e.value === null ? "" : String(e.value);
+        data.system.uses.spent = 0;
+        if ( old && e.value !== null ) html = replaceInText(html, new RegExp(`\\b${old}(?=\\s+charges)`, "gi"), String(e.value));
+        log.push(e.value === null ? "Charges removed." : `Charges ${old || "none"} → ${e.value}.`);
+        break;
+      }
+
+      case "recovery": {
+        data.system.uses ??= {};
+        const oldF = data.system.uses.recovery?.find?.(r => r.formula)?.formula;
+        if ( oldF && e.formula ) html = replaceInText(html, new RegExp(esc(String(oldF)).replace(/\\([+-])/g, "\\s*\\$1\\s*").replace(/\s+/g, "\\s*"), "g"), e.formula.replace(/([+-])/, " $1 "));
+        data.system.uses.recovery = [e.formula ? { period: e.period, type: "formula", formula: e.formula } : { period: e.period, type: "recoverAll" }];
+        if ( !data.system.uses.max ) problems.push("Recharging was set, but the item has no charges: set them too (for example “it has 3 charges”).");
+        log.push(`${e.label}.`);
+        break;
+      }
+
+      case "damageType": {
+        let from = e.from;
+        if ( !from ) {
+          const found = new Set();
+          for ( const [, a] of acts() ) for ( const p of a.damage?.parts ?? [] ) for ( const t of partTypes(p) ) found.add(t);
+          const extra = [...found].filter(t => !["bludgeoning", "piercing", "slashing"].includes(t));
+          if ( extra.length === 1 ) from = extra[0];
+          else { problems.push(`Which damage should become ${e.to}? Say “${e.to} instead of …”.`); break; }
+        }
+        let n = 0;
+        const swap = p => { if ( !p ) return; const t = partTypes(p); if ( t.includes(from) ) { p.types = t.map(x => x === from ? e.to : x); n++; } };
+        for ( const [, a] of acts() ) { for ( const p of a.damage?.parts ?? [] ) swap(p); if ( a.name ) a.name = swapWord(a.name, from, e.to); }
+        swap(data.system.damage?.base); swap(data.system.damage?.versatile);
+        // Effect changes: a plain type, JSON text, or (enchantments) nested arrays like [["2d6", "fire"]].
+        const deep = v => {
+          if ( typeof v === "string" ) {
+            if ( v === from ) { n++; return e.to; }
+            if ( v.includes(`"${from}"`) ) { n++; return v.replaceAll(`"${from}"`, `"${e.to}"`); }
+            return v;
+          }
+          if ( Array.isArray(v) ) return v.map(deep);
+          if ( v && typeof v === "object" ) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]));
+          return v;
+        };
+        for ( const fx of data.effects ?? [] ) for ( const ch of fx.changes ?? fx.system?.changes ?? [] ) ch.value = deep(ch.value);
+        html = replaceInText(html, new RegExp(`\\b(${esc(from)})(?=\\s+(?:damage|resistance|immunity|vulnerability))|(?<=(?:resistance|immunity|vulnerability) to )(${esc(from)})\\b`, "gi"), w => keepCase(w, e.to));
+        if ( n ) log.push(`${cap(from)} damage → ${e.to}.`);
+        else problems.push(`The item doesn't deal ${from} damage.`);
+        break;
+      }
+
+      case "dice": {
+        const [fn, fd] = (e.from.match(/^(\d*)d(\d+)/) ?? []).slice(1);
+        const [tn, td, tb] = (e.to.match(/^(\d*)d(\d+)\s*([+-]\s*\d+)?/) ?? []).slice(1);
+        let n = 0;
+        for ( const [, a] of acts() ) for ( const p of a.damage?.parts ?? [] ) {
+          const hitDice = e.from ? (Number(p.number) === Number(fn || 1) && Number(p.denomination) === Number(fd)) : (!e.type || partTypes(p).includes(e.type));
+          if ( !hitDice || p.custom?.enabled ) continue;
+          p.number = Number(tn || 1); p.denomination = Number(td); if ( tb ) p.bonus = tb.replace(/\s+/g, "");
+          n++;
+        }
+        if ( e.from ) html = replaceInText(html, new RegExp(`\\b${esc(e.from)}\\b`, "gi"), e.to);
+        else if ( e.type ) html = replaceInText(html, new RegExp(`\\b\\d*d\\d+(?=\\s+${esc(e.type)}\\b)`, "gi"), e.to);
+        if ( n ) log.push(`Damage dice ${e.from || (e.type ? `(${e.type})` : "")} → ${e.to}.`);
+        else problems.push(`No damage ${e.from ? `of ${e.from}` : e.type ? `of type ${e.type}` : ""} to change to ${e.to}.`);
+        break;
+      }
+
+      case "weapon": await swapWeapon(data, e, weapon, log, problems, h => (html = h), () => html); break;
+
+      case "remove": {
+        const want = words(e.target);
+        if ( !want.length ) break;
+        const has = text => { const w = words(text); return want.every(x => w.some(y => y === x || y === `${x}s` || `${y}s` === x)); };
+        // Paragraphs about it, and their headings ("Button 5" for the battering ram).
+        const hitBlocks = blocks(html).filter(b => has(b.text));
+        const headings = hitBlocks.map(headingOf).filter(Boolean);
+        const removedActs = [];
+        for ( const [id, a] of acts() ) {
+          const name = String(a.name ?? "");
+          if ( (name && has(name)) || headings.some(h => name && normalize(name).includes(normalize(h))) ) removedActs.push(id);
+        }
+        const fxGone = new Set();
+        for ( const id of removedActs ) {
+          const a = data.system.activities[id] ?? acts().find(([x]) => x === id)?.[1];
+          for ( const ref of a?.effects ?? [] ) fxGone.add(ref._id);
+          if ( Array.isArray(data.system.activities) ) data.system.activities = data.system.activities.filter(x => x._id !== id);
+          else delete data.system.activities[id];
+        }
+        // Effects used only by removed activities, or named after the removed part.
+        const stillUsed = new Set(acts().flatMap(([, a]) => (a.effects ?? []).map(r => r._id)));
+        const before = (data.effects ?? []).length;
+        data.effects = (data.effects ?? []).filter(fx => !((fxGone.has(fx._id) && !stillUsed.has(fx._id)) || has(fx.name ?? "")));
+        for ( const b of hitBlocks.sort((x, y) => y.index - x.index) ) html = html.slice(0, b.index) + html.slice(b.index + b.html.length);
+        const parts = [removedActs.length && `${removedActs.length} activit${removedActs.length === 1 ? "y" : "ies"}`, (before - data.effects.length) && `${before - data.effects.length} effect${before - data.effects.length === 1 ? "" : "s"}`, hitBlocks.length && `${hitBlocks.length} description paragraph${hitBlocks.length === 1 ? "" : "s"}`].filter(Boolean);
+        if ( parts.length ) log.push(`Removed "${e.target}": ${parts.join(", ")}.`);
+        else problems.push(`Nothing called "${e.target}" was found on the item.`);
+        break;
+      }
+    }
+  }
+  data.system.description.value = html;
+  return { data, log, problems };
+}
+
+/** "Change the battleaxe head to a greataxe". */
+async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
+  const to = await weapon(e.to);
+  if ( !to ) { problems.push(`No base weapon called "${e.to}" was found.`); return; }
+  const from = e.from ? await weapon(e.from) : null;
+  const ownBase = String(data.system?.type?.baseItem ?? "");
+  const fromKey = String(from?.system?.type?.baseItem ?? e.from ?? "").replace(/ /g, "");
+  const toDmg = to.system?.damage ?? {};
+  const toVers = toDmg.versatile?.denomination ? toDmg.versatile : null;
+  let html = getHtml();
+  const changes = [];
+
+  // The item itself is that weapon (or no weapon was named: "make it a greataxe").
+  if ( data.type === "weapon" && (!e.from || ownBase === fromKey || normalize(ownBase) === normalize(e.from)) ) {
+    data.system.type ??= {};
+    data.system.type.baseItem = to.system?.type?.baseItem ?? data.system.type.baseItem;
+    if ( to.system?.type?.value ) data.system.type.value = to.system.type.value;
+    data.system.damage = structuredClone(to.system?.damage ?? data.system.damage);
+    if ( to.system?.range ) data.system.range = structuredClone(to.system.range);
+    if ( to.system?.mastery !== undefined ) data.system.mastery = to.system.mastery;
+    const keep = [...(data.system.properties ?? [])].filter(p => !WEAPON_PROPS.has(p) || p === "foc");
+    data.system.properties = [...new Set([...keep, ...[...(to.system?.properties ?? [])].filter(p => WEAPON_PROPS.has(p))])];
+    changes.push(`the item's own weapon is now a ${e.to}`);
+  }
+
+  // Its forms: description paragraphs that name the old weapon, and activities under those headings.
+  if ( e.from ) {
+    const wordRe = new RegExp(`\\b${esc(e.from).replace(/\\ /g, "[ -]?")}(?:e?s)?\\b`, "i");
+    const heads = blocks(html).filter(b => wordRe.test(b.text)).map(headingOf).filter(Boolean);
+    const fromDmg = from?.system?.damage ?? {};
+    const fromVers = fromDmg.versatile?.denomination ? fromDmg.versatile : null;
+    const gone = [];
+    for ( const [id, a] of activitiesOf(data) ) {
+      const name = String(a.name ?? "");
+      const mine = (name && wordRe.test(name)) || heads.some(h => name && normalize(name).includes(normalize(h)));
+      if ( !mine ) continue;
+      const versatileAct = /versatile|two[- ]hand/i.test(name) || (a.damage?.parts ?? []).some(p => sameDice(p, fromVers) && !sameDice(p, fromDmg.base));
+      if ( versatileAct && !toVers ) { gone.push(id); continue; }
+      const target = versatileAct ? toVers : toDmg.base;
+      for ( const p of a.damage?.parts ?? [] ) {
+        if ( sameDice(p, versatileAct ? fromVers : fromDmg.base) || (!from && p.denomination) ) {
+          p.number = target.number; p.denomination = target.denomination;
+          const t = partTypes(target);
+          if ( t.length && partTypes(p).some(x => ["bludgeoning", "piercing", "slashing"].includes(x)) ) p.types = [...t];
+        }
+      }
+      if ( name ) a.name = swapWord(name, e.from, e.to);
+      changes.push(`"${name}" uses ${target.number}d${target.denomination}`);
+    }
+    for ( const id of gone ) {
+      const name = data.system.activities[id]?.name;
+      if ( Array.isArray(data.system.activities) ) data.system.activities = data.system.activities.filter(x => x._id !== id);
+      else delete data.system.activities[id];
+      changes.push(`removed "${name}" (a ${e.to} has no versatile grip)`);
+    }
+    const before = html;
+    html = swapWord(html, e.from, e.to);
+    if ( html !== before ) changes.push("description updated");
+    if ( heads.length || changes.length ) {
+      const props = [...(to.system?.properties ?? [])].filter(p => WEAPON_PROPS.has(p) && p !== "foc");
+      if ( props.length && data.type === "weapon" && ownBase !== fromKey ) problems.push(`The ${e.to} form's properties (${props.map(p => PROP_NAMES[p] ?? p).join(", ")}) can't be set on one attack; D&D5e keeps the item's own properties.`);
+    }
+    if ( !activitiesOf(data).some(([, a]) => a.name && (wordRe.test(a.name) || /./.test(a.name)) && changes.some(c => c.includes(a.name))) && !changes.some(c => c.startsWith("the item's own")) && html !== getHtml() )
+      problems.push(`The item has no separate attack for its ${e.from} form, so only its description changed.`);
+  }
+  setHtml(html);
+  if ( changes.length ) log.push(`${cap(e.from || "Weapon")} → ${e.to}: ${changes.join("; ")}.`);
+  else problems.push(`Nothing on the item is a ${e.from || "weapon"}.`);
+}
+
+/**
+ * Ways to read an "add …" clause with the normal Describe It reader, best first:
+ * "give it resistance to fire damage" -> "resistance to fire damage", "You have resistance to fire damage." …
+ */
+export function ruleCandidates(clause) {
+  const raw = String(clause ?? "").trim().replace(/[.!]+$/, "");
+  const stripped = raw.replace(new RegExp(`^(?:additionally,?\\s+|also\\s+|now\\s+)*(?:(?:${ADD})\\s+)?(?:it\\s+|the (?:wielder|wearer|user|holder)\\s+|you\\s+)?(?:a\\s+|an\\s+|the\\s+)?`, "i"), "").trim();
+  const out = [raw];
+  if ( stripped && stripped !== raw ) out.push(stripped);
+  const s = stripped || raw;
+  for ( const lead of ["You have", "You gain", "While holding it, you have", "It grants", "It deals"] ) out.push(`${lead} ${s.charAt(0).toLowerCase()}${s.slice(1)}`);
+  return [...new Set(out)].map(t => `${t}.`);
+}

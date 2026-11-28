@@ -98,7 +98,26 @@ export const HELP_SECTIONS = [
       </dl>
       <p>It skips what isn't yours: an object's or summoned creature's statistics (<i>“the rope has AC 20, HP 20, and immunity to poison”</i>), the language Common, a skill check written as <i>“Dexterity (Sleight of Hand)”</i> (a skill bonus, not an ability score), and spells that are only mentioned.</p>
       <p>Common shorthand works too: <i>Dex save</i>, <i>vs</i>, <i>adv</i>, <i>1/day</i>, <i>+1 to hit</i>, <i>Reach +5</i>, <i>Battle axe +1</i>.</p>
-      <p>A rule it can't automate (part of a sentence, too) is suggested as <b>Rules text (not automated)</b>, so players still see it in the item's description. Sentences that are only flavor are listed under <b>Not turned into rules</b> and by default go into the item's Description.</p>`
+      <p>A rule it can't automate (part of a sentence, too) is suggested as <b>Rules text (not automated)</b>, so players still see it in the item's description. Sentences that are only flavor are listed under <b>Not turned into rules</b> and by default go into the item's Description.</p>
+      <h4>Starting from an existing item</h4>
+      <p>Name a magic item from your compendiums or Items sidebar and say what to change: <i>“Make the Rod of Lordly Might, but change the battleaxe head to a greataxe.”</i> Item Builder copies that item (its attacks, saves, effects, uses and description) and lists each change to tick or untick. The original is never changed; a new item is made when you save.</p>
+      <dl>
+        <dt>Starting</dt><dd><i>make, create, build, craft, forge, give me, copy, clone, duplicate, use, take, start from, modify, edit, alter, adapt, tweak, rework, reskin, customize, based on, like, same as, a version / variant / copy of</i> … the item's name. The name alone works too: <i>“Flame Tongue, but cold damage”</i>.</dd>
+        <dt>Joining changes</dt><dd><i>but, except, except that, however, though, although, yet, whereas, with, and, also, plus, then, as well as, along with, apart from, aside from, besides, other than that</i>, commas and semicolons.</dd>
+        <dt>Changing</dt><dd><i>change, swap (out), switch, replace, turn, convert, transform, exchange, substitute, trade, make, set, upgrade, downgrade, raise, lower, increase, reduce, boost, bump</i> X <i>to / into / for / with</i> Y; Y <i>instead of / in place of / rather than / in lieu of</i> X; X <i>becomes / is now / turns into / is replaced by</i> Y; X → Y. This works for:
+          <ul>
+            <li><b>Weapons</b>: <i>change the battleaxe head to a greataxe</i>. The matching attack gets the new weapon's damage, a form the new weapon can't use (a greataxe has no versatile grip) is removed, and the description is reworded. If the item itself is that weapon, its base weapon, damage and properties change too.</li>
+            <li><b>Damage type</b>: <i>cold damage instead of fire</i> (also inside enchantments, such as the Flame Tongue's).</li>
+            <li><b>Damage dice</b>: <i>3d6 instead of 2d6</i>, <i>increase the fire damage to 3d6</i>.</li>
+            <li><b>Magic bonus</b>: <i>make it +2</i>, <i>+2 instead of +3</i>.</li>
+            <li><b>Save DC</b>: <i>the save DC is 19</i>, <i>DC 19 instead of 17</i>.</li>
+            <li><b>Charges</b>: <i>10 charges</i>, <i>regains 1d6+2 charges at dawn</i> (dusk, each day, on a long or short rest).</li>
+            <li><b>Rarity, attunement, price, name</b>: <i>make it legendary</i>, <i>no attunement</i>, <i>requires attunement</i>, <i>costs 500 gp</i>, <i>call it / name it / rename it / known as …</i>.</li>
+          </ul></dd>
+        <dt>Removing</dt><dd><i>remove, delete, drop, take out, get rid of, strip, cut, eliminate, lose, ditch, omit, exclude, leave out, scrap, nix, discard, erase, skip, disable, no, without, minus, sans, no longer has, doesn't have</i>, or <i>X is removed / is gone</i>. Removes the activities, effects and description paragraph for that part (<i>remove the battering ram</i> removes Button 5).</dd>
+        <dt>Adding</dt><dd><i>add, give it, include, grant, imbue it with, infuse it with, enchant it with, bestow, tack on, throw in, it also has, it now grants, plus, with</i> … any rule from the list above, such as <i>add resistance to fire damage</i>.</dd>
+      </dl>
+      <p>Anything it can't work out is listed under <b>Not understood (left out)</b> rather than guessed. The Basics tab shows what was changed, and anything to check.</p>`
   },
   {
     id: "movement", title: "Movement", icon: "fa-person-running", parent: "components",

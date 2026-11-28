@@ -15,6 +15,7 @@ import { CLASS_CHOICES, REQUIREMENT_KINDS, REQUIREMENT_PENALTIES, registerRequir
 import { REACTION_EFFECTS, REACTION_TRIGGERS, reactionSummary, syncReactions } from "./reactions.mjs";
 import { ACTIVE_TRIGGERS, CLASS_ABILITY_SUGGESTIONS, RECHARGE_TARGETS, RECHARGE_TRIGGERS, rechargeSummary, registerRechargeHooks, syncRecharges } from "./recharge.mjs";
 import { parseDescription } from "./parse.mjs";
+import { applyEdits, findStartItem, parseEdits, ruleCandidates, normalize as normalizeText } from "./edit.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
 import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
 import {
@@ -23,7 +24,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.2.5";
+const MODULE_VERSION = "1.3.0";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -32,6 +33,8 @@ const { ApplicationV2, DialogV2 } = foundry.applications.api;
 
 const esc = v => foundry.utils.escapeHTML(String(v ?? ""));
 const rid = () => foundry.utils.randomID();
+/** Item types Describe It can start from ("Make the Rod of Lordly Might, but …"). */
+const COPYABLE_TYPES = new Set(["weapon", "equipment", "consumable", "tool", "loot", "container"]);
 const cfg = (path, fallback={}) => foundry.utils.getProperty(CONFIG.DND5E ?? {}, path) ?? fallback;
 const loc = (raw, fallback="") => game.i18n.localize(raw?.label ?? raw ?? fallback) || fallback;
 
@@ -188,7 +191,7 @@ class ItemBuilder5e extends ApplicationV2 {
   constructor(options={}) {
     super(options);
     this.activeTab = "basics";
-    this.catalog = { spells:[], weapons:[], armor:[], shields:[], focuses:[], equipment:[], fightingStyles:[], feats:[], tools:[] };
+    this.catalog = { spells:[], weapons:[], armor:[], shields:[], focuses:[], equipment:[], existing:[], fightingStyles:[], feats:[], tools:[] };
     this.catalogLoaded = false;
     // A feat's compendium copy is refreshed from its Items-sidebar original, so edit that instead.
     const source = sourceOfCopy(options.editItem);
@@ -303,7 +306,8 @@ class ItemBuilder5e extends ApplicationV2 {
       armor: new Map(),
       shields: new Map(),
       focuses: new Map(),
-      equipment: new Map()
+      equipment: new Map(),
+      existing: new Map()
     };
 
     const normalizeName = name => String(name ?? "")
@@ -421,8 +425,16 @@ class ItemBuilder5e extends ApplicationV2 {
         }
 
         // Base item selectors should contain physical/mundane bases, not +1/+2/+3
-        // or named magic-item variants.
-        if (!isMundaneBase(e)) continue;
+        // or named magic-item variants. Those go to Describe It's "start from an existing item" list.
+        if (!isMundaneBase(e)) {
+          if (COPYABLE_TYPES.has(e.type)) {
+            const key = `existing|${normalizeName(e.name)}`;
+            const cand = { ...entry, _rank: packRank(pack), _pack: pack.collection, _packLabel: pack.metadata?.label ?? pack.collection };
+            const prev = buckets.existing.get(key);
+            if (!prev || cand._rank > prev._rank) buckets.existing.set(key, cand);
+          }
+          continue;
+        }
 
         if (e.type === "weapon") {
           // Monster attacks (Ram, Thunderbolt, Chain…) and natural weapons are not bases for a magic weapon.
@@ -481,6 +493,12 @@ class ItemBuilder5e extends ApplicationV2 {
         { collection: "world", metadata: { label: "World" }, title: "World" }, spell);
     }
 
+    // Items in the world (magic items made by hand or by Item Builder) can be started from too.
+    for (const item of game.items?.filter(i => COPYABLE_TYPES.has(i.type)) ?? []) {
+      const key = `existing|${normalizeName(item.name)}`;
+      if (!buckets.existing.has(key)) buckets.existing.set(key, { uuid: item.uuid, name: item.name, type: item.type, img: item.img, _rank: -2000 });
+    }
+
     const finish = map => [...map.values()]
       .map(({_rank, _pack, _packLabel, ...entry}) => entry)
       .sort((a,b) => a.name.localeCompare(b.name, undefined, {sensitivity:"base"}));
@@ -491,6 +509,7 @@ class ItemBuilder5e extends ApplicationV2 {
     this.catalog.shields = finish(buckets.shields);
     this.catalog.focuses = finish(buckets.focuses);
     this.catalog.equipment = finish(buckets.equipment);
+    this.catalog.existing = finish(buckets.existing);
     try { this.catalog.fightingStyles = await fightingStyles(); } catch { this.catalog.fightingStyles = []; }
     try { this.catalog.feats = await featCatalog.feats(); } catch { this.catalog.feats = []; }
     try { this.catalog.tools = await toolChoices(); } catch { this.catalog.tools = []; }
@@ -596,7 +615,7 @@ class ItemBuilder5e extends ApplicationV2 {
     el.querySelector("[data-describe-read]")?.addEventListener("click",e=>{
       e.preventDefault(); this._capture();
       if(!this.describe.text.trim())return ui.notifications.warn("Write or paste a description first.");
-      try{this.describe.result=parseDescription(this.describe.text,this._describeContext());}
+      try{this.describe.result=this._readEditRequest(this.describe.text)??parseDescription(this.describe.text,this._describeContext());}
       catch(err){console.error(`${MODULE_ID} | Describe It failed`,err);return ui.notifications.error("Item Builder couldn't read that description. See the console (F12) for details.");}
       if(!this.describe.result.findings.length)ui.notifications.info("Item Builder didn't recognize any rules in that description. Try wording like “resistance to fire damage” or “cast Misty Step once per long rest”.");
       this.render({force:true});
@@ -830,7 +849,8 @@ class ItemBuilder5e extends ApplicationV2 {
     const b=this.builderData;
     const weaponTypes=cfg("weaponTypes",{simpleM:"Simple Melee",simpleR:"Simple Ranged",martialM:"Martial Melee",martialR:"Martial Ranged"});
     const armorTypes=cfg("armorTypes",{light:"Light",medium:"Medium",heavy:"Heavy",shield:"Shield"});
-    const baseList=this._baseList();
+    const baseList=[...this._baseList()];
+    if(b.startFrom?.uuid&&b.startFrom.uuid===b.baseUuid&&!baseList.some(e=>e.uuid===b.baseUuid))baseList.unshift({uuid:b.startFrom.uuid,name:`${b.startFrom.name} (started from)`});
 
     return `
       <h2>Item Basics</h2>
@@ -894,6 +914,7 @@ class ItemBuilder5e extends ApplicationV2 {
              <label>Value ${this._tip("The item's sale or market value, stored in D&D5e's native price field.")}<span class="ib315-money"><input type="number" min="0" step="0.01" name="value" value="${esc(b.value)}"><select name="currency">${selectOptions(cfg("currencies",{pp:"Platinum Pieces",gp:"Gold Pieces",ep:"Electrum Pieces",sp:"Silver Pieces",cp:"Copper Pieces"}),b.currency,false)}</select></span></label>`}
       </div>
       ${b.category==="background"?`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Built like D&amp;D5e's 2024 backgrounds.</strong> When the background is dropped on a character, D&amp;D5e asks for the ability increases and languages, and adds the proficiencies and the Origin feat. Starting equipment can be added on the background's own sheet. The background is also copied to the ${esc(FEAT_PACK_LABEL)} compendium so players can find it.</div></div>`:""}
+      ${b.startFrom?.uuid&&b.startFrom.uuid===b.baseUuid?`<div class="callout"><i class="fa-solid fa-copy"></i><div><strong>Started from ${esc(b.startFrom.name)}.</strong> A copy is made when you save; the original is not changed.${b.startFrom.log?.length?`<ul>${b.startFrom.log.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`:" No changes."}${b.startFrom.problems?.length?`<p><strong>Check:</strong></p><ul>${b.startFrom.problems.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`:""}</div></div>`:""}
       ${["feat","background"].includes(b.category)?"":`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Base Item matters.</strong> Choosing Longsword, Plate, Shield, Arcane Focus, etc. copies the actual native D&D5e item first. Item Builder then adds your custom effects, spells, rules, and progression.</div></div>`}`;
   }
 
@@ -983,14 +1004,54 @@ class ItemBuilder5e extends ApplicationV2 {
     };
   }
 
+  /**
+   * "Make the Rod of Lordly Might, but change the battleaxe head to a greataxe": start from an existing item.
+   * @returns {object|null}  A Describe It result, or null when the text isn't such a request.
+   */
+  _readEditRequest(text){
+    const start=findStartItem(text,{itemIndex:this.catalog.existing??[]});
+    if(!start)return null;
+    const ctx=this._describeContext();
+    const weapons=(this.catalog.weapons??[]).map(w=>normalizeText(w.name)).filter(n=>n&&!/[,+(]/.test(n));
+    const damageTypes=Object.keys(cfg("damageTypes",{}));
+    const {edits,other}=parseEdits(start.rest,start.restRaw,{weapons,damageTypes});
+    const findings=[{start:{uuid:start.base.uuid,name:start.base.name,type:start.base.type},label:`Start from: ${start.base.name}`,sentence:text,tier:1}];
+    for(const e of edits)findings.push({edit:e,label:e.label,sentence:e.clause,tier:1});
+    const leftovers=[];
+    const category=start.base.type==="weapon"?"weapon":start.base.type==="consumable"?"consumable":"equipment";
+    for(const clause of other){
+      let got=null;
+      for(const cand of ruleCandidates(clause)){
+        let r;
+        try{r=parseDescription(cand,{...ctx,category});}catch{continue;}
+        const rules=r.findings.filter(f=>f.component&&f.component.type!=="reference");
+        if(rules.length){got=rules;break;}
+      }
+      if(got)for(const f of got)findings.push({...f,sentence:clause});
+      else leftovers.push({text:clause,notUnderstood:true});
+    }
+    return {findings,leftovers,start:findings[0].start};
+  }
+
+  /** A base weapon's data by name ("greataxe"), for weapon swaps. */
+  async _weaponData(name){
+    const n=normalizeText(name).replace(/[ -]/g,"");
+    const entry=(this.catalog.weapons??[]).find(w=>normalizeText(w.name).replace(/[ -]/g,"")===n);
+    if(!entry)return null;
+    const doc=await resolveUuid(entry.uuid);
+    return doc?.toObject?.()??null;
+  }
+
   _describePanel(){
     const d=this.describe, r=d.result, b=this.builderData;
     const tierName=t=>b.tiers[t-1]?.name??`Tier ${t}`;
     const results=r?`<div class="ib94-results">
       ${r.findings.length?`<h4>Found ${r.findings.length} thing${r.findings.length>1?"s":""} — untick anything you don't want</h4>
       <ul>${r.findings.map((f,i)=>`<li><label title="${esc(f.sentence)}"><input type="checkbox" name="describe.pick.${i}" checked>
-        <span class="ib94-kind">${f.component?"Component":"Basics"}</span>${f.tier>1?`<span class="ib94-tier">${esc(tierName(f.tier))}</span>`:""} ${esc(f.label)}</label></li>`).join("")}</ul>`:""}
-      ${r.leftovers.length?`<h4>Not turned into rules</h4><ul class="ib94-left">${r.leftovers.map(l=>`<li>${esc(l.text)}</li>`).join("")}</ul>
+        <span class="ib94-kind">${f.start?"Start From":f.edit?"Change":f.component?"Component":"Basics"}</span>${f.tier>1?`<span class="ib94-tier">${esc(tierName(f.tier))}</span>`:""} ${esc(f.label)}</label></li>`).join("")}</ul>`:""}
+      ${r.leftovers.length&&r.start?`<h4>Not understood (left out)</h4><ul class="ib94-left">${r.leftovers.map(l=>`<li>${esc(l.text)}</li>`).join("")}</ul>
+        <p class="hint">Item Builder couldn't work out what these should change. Try wording like “change the battleaxe to a greataxe”, “remove the ram”, “deals cold damage instead of fire”, “the save DC is 19”, or “add resistance to fire damage”.</p>`:""}
+      ${r.leftovers.length&&!r.start?`<h4>Not turned into rules</h4><ul class="ib94-left">${r.leftovers.map(l=>`<li>${esc(l.text)}</li>`).join("")}</ul>
         <label class="check"><input type="checkbox" name="describe.keepText" checked> Add these sentences to the item's Description</label>
         <p class="hint">Anything here that is a rule can be added by hand (Rules Text, or the matching component).</p>`:""}
       <div class="ib94-actions"><button type="button" data-describe-apply class="primary"><i class="fa-solid fa-plus"></i> Add Selected</button><button type="button" data-describe-clear><i class="fa-solid fa-xmark"></i> Discard</button></div>
@@ -1009,6 +1070,26 @@ class ItemBuilder5e extends ApplicationV2 {
     const el=this.element, b=this.builderData;
     const picked=r.findings.filter((_,i)=>el?.querySelector(`[name="describe.pick.${i}"]`)?.checked??true);
     let added=0, basics=0, untypedNoWeapon=false;
+    // "Make the Rod of Lordly Might, but …": load that item, apply the ticked changes to a copy, and start from it.
+    const startPick=picked.find(f=>f.start);
+    if(startPick){
+      const base=await resolveUuid(startPick.start.uuid);
+      if(!base)return ui.notifications.error(`Item Builder couldn't load "${startPick.start.name}".`);
+      const edits=picked.filter(f=>f.edit).map(f=>foundry.utils.deepClone(f.edit));
+      let result;
+      try{result=await applyEdits(base.toObject(),edits,{weapon:n=>this._weaponData(n)});}
+      catch(err){console.error(`${MODULE_ID} | applying changes failed`,err);return ui.notifications.error("Item Builder couldn't apply those changes. See the console (F12) for details.");}
+      const preview=new CONFIG.Item.documentClass(result.data);
+      b.components=[];
+      this._hydrateFromItem(preview);
+      if(!["weapon","armor","focus","equipment","consumable"].includes(b.category))b.category="equipment";
+      b.editingUuid="";
+      b.baseUuid=startPick.start.uuid;
+      if(b.weaponDamage)b.weaponDamage.source=b.baseUuid;
+      b.startFrom={uuid:b.baseUuid,name:base.name,edits,descText:b.description,log:result.log,problems:result.problems};
+      basics++;
+      for(const p of result.problems)ui.notifications.warn(`Item Builder: ${p}`);
+    }
     for(const f of picked.filter(f=>f.basics)){
       const x=f.basics; basics++;
       if(x.name)b.name=x.name;
@@ -1067,7 +1148,8 @@ class ItemBuilder5e extends ApplicationV2 {
     this.describe.result=null;
     if(added||basics)this.describe.text="";
     if(untypedNoWeapon)ui.notifications.warn("The description didn't name a damage type for the extra damage, and there is no base weapon to take one from, so it is set to Force. Change it on the Offensive Effect card if needed.");
-    ui.notifications.info(`Item Builder added ${added} component${added===1?"":"s"}${basics?` and filled in ${basics} basic setting${basics===1?"":"s"}`:""}. Review them below before saving.`);
+    if(startPick)ui.notifications.info(`Item Builder started from ${b.startFrom.name}${b.startFrom.edits.length?` with ${b.startFrom.edits.length} change${b.startFrom.edits.length===1?"":"s"}`:""}${added?` and added ${added} component${added===1?"":"s"}`:""}. Review it before saving; the original isn't changed.`);
+    else ui.notifications.info(`Item Builder added ${added} component${added===1?"":"s"}${basics?` and filled in ${basics} basic setting${basics===1?"":"s"}`:""}. Review them below before saving.`);
   }
 
   _components(){
@@ -1396,7 +1478,7 @@ class ItemBuilder5e extends ApplicationV2 {
 
   _refreshPreview(){
     const p=this.element?.querySelector("[data-preview]");if(!p)return;
-    const b=this.builderData,base=this._baseList().find(x=>x.uuid===b.baseUuid);
+    const b=this.builderData,base=this._baseList().find(x=>x.uuid===b.baseUuid)??(b.startFrom?.uuid&&b.startFrom.uuid===b.baseUuid?{name:b.startFrom.name}:null);
     const enh=Number(b.enhancementBonus)||0;const baseLabel=base?`${base.name}${enh?` +${enh}`:""}`:"";
     const wd=b.weaponDamage;const dmg=b.category==="weapon"&&wd?.number&&wd?.denomination?`<p><strong>Damage:</strong> ${esc(wd.number)}d${esc(wd.denomination)}${enh?` + ${enh}`:""} ${esc(loc(cfg("damageTypes",{})[wd.type],wd.type))}${wd.versatile?` (versatile ${esc(wd.versatileNumber||wd.number)}d${esc(wd.versatileDenomination||"↑")})`:""}</p>`:"";
     const bgInfo=b.category==="background"?this._backgroundPreview():"";
@@ -1540,6 +1622,11 @@ class ItemBuilder5e extends ApplicationV2 {
       const base=await resolveUuid(b.baseUuid);
       if(!base)return ui.notifications.error("The selected base item could not be loaded.");
       data=base.toObject();
+      // Started from an existing item in Describe It: make the same changes to a fresh copy.
+      if(b.startFrom?.uuid===b.baseUuid&&b.startFrom.edits?.length){
+        try{data=(await applyEdits(data,b.startFrom.edits,{weapon:n=>this._weaponData(n)})).data;}
+        catch(err){console.error(`${MODULE_ID} | applying changes failed`,err);return ui.notifications.error("Item Builder couldn't apply the changes to the starting item. See the console (F12).");}
+      }
       delete data._id;
       data.name=b.name.trim();
     }else{
@@ -1550,7 +1637,10 @@ class ItemBuilder5e extends ApplicationV2 {
     data.system ??= {};
     data.system.description ??= {value:"",chat:""};
     // The description is only what the GM wrote: no generated feature list in the item or its chat card.
+    const startedHtml=b.startFrom?.uuid===b.baseUuid?String(data.system.description.value??""):null;
     data.system.description.value=b.description.trim()?`<p>${esc(b.description).replace(/\n/g,"<br>")}</p>`:"";
+    // A started-from item keeps its own formatted description unless its text was edited here.
+    if(startedHtml!==null&&b.description.trim()===String(b.startFrom.descText??"").trim())data.system.description.value=startedHtml;
     if(b.category==="feat"){
       // Prerequisites go in D&D5e's own Requirements field.
       const req=[];
