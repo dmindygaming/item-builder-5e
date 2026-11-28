@@ -25,7 +25,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.3.1";
+const MODULE_VERSION = "1.3.2";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -1012,12 +1012,13 @@ class ItemBuilder5e extends ApplicationV2 {
    * @returns {object|null}  A Describe It result, or null when the text isn't such a request.
    */
   _readEditRequest(text){
-    const start=findStartItem(text,{itemIndex:this.catalog.existing??[]});
+    const clean=list=>(list??[]).map(w=>normalizeText(w.name)).filter(n=>n&&!/[,+(]/.test(n));
+    const weapons=clean(this.catalog.weapons), armor=[...clean(this.catalog.armor),...clean(this.catalog.shields)];
+    const start=findStartItem(text,{itemIndex:this.catalog.existing??[],bases:[...weapons,...armor]});
     if(!start)return null;
     const ctx=this._describeContext();
-    const weapons=(this.catalog.weapons??[]).map(w=>normalizeText(w.name)).filter(n=>n&&!/[,+(]/.test(n));
     const damageTypes=Object.keys(cfg("damageTypes",{}));
-    const {edits,other}=parseEdits(start.rest,start.restRaw,{weapons,damageTypes});
+    const {edits,other}=parseEdits(start.rest,start.restRaw,{weapons,armor,damageTypes});
     const findings=[{start:{uuid:start.base.uuid,name:start.base.name,type:start.base.type},label:`Start from: ${start.base.name}`,sentence:text,tier:1}];
     for(const e of edits)findings.push({edit:e,label:e.label,sentence:e.clause,tier:1});
     const leftovers=[];
@@ -1048,6 +1049,22 @@ class ItemBuilder5e extends ApplicationV2 {
       const lines=await syncForms(item,this._formHelpers());
       if(lines.length)ui.notifications.info(`Item Builder: "${item.name}" has ${lines.length} weapon form${lines.length===1?"":"s"}; its properties change with the form in use.`);
     }catch(err){console.error(`${MODULE_ID} | weapon forms failed`,err);ui.notifications.warn("Item Builder couldn't set up this item's weapon forms. See the console (F12).");}
+  }
+
+  /** What applying Describe It changes needs: base weapons, armor and shields by name. */
+  _editHelpers(){
+    const names=[...(this.catalog.weapons??[]),...(this.catalog.armor??[]),...(this.catalog.shields??[])].map(w=>w.name).filter(n=>n&&!/[,+(]/.test(n));
+    return {weapon:n=>this._weaponData(n),base:n=>this._baseData(n),names};
+  }
+
+  /** A base weapon, armor or shield's data by name ("plate armor", "plate", "chain mail"). */
+  async _baseData(name){
+    const sq=s=>normalizeText(s).replace(/\s+armou?r$/,"").replace(/[^a-z0-9]+/g,"");
+    const n=sq(name);
+    const entry=[...(this.catalog.weapons??[]),...(this.catalog.armor??[]),...(this.catalog.shields??[])].find(w=>sq(w.name)===n);
+    if(!entry)return null;
+    const doc=await resolveUuid(entry.uuid);
+    return doc?.toObject?.()??null;
   }
 
   /** A base weapon's data by name ("greataxe"), for weapon swaps. */
@@ -1094,7 +1111,7 @@ class ItemBuilder5e extends ApplicationV2 {
       if(!base)return ui.notifications.error(`Item Builder couldn't load "${startPick.start.name}".`);
       const edits=picked.filter(f=>f.edit).map(f=>foundry.utils.deepClone(f.edit));
       let result;
-      try{result=await applyEdits(base.toObject(),edits,{weapon:n=>this._weaponData(n)});}
+      try{result=await applyEdits(base.toObject(),edits,this._editHelpers());}
       catch(err){console.error(`${MODULE_ID} | applying changes failed`,err);return ui.notifications.error("Item Builder couldn't apply those changes. See the console (F12) for details.");}
       const preview=new CONFIG.Item.documentClass(result.data);
       b.components=[];
@@ -1643,7 +1660,7 @@ class ItemBuilder5e extends ApplicationV2 {
       data=base.toObject();
       // Started from an existing item in Describe It: make the same changes to a fresh copy.
       if(b.startFrom?.uuid===b.baseUuid&&b.startFrom.edits?.length){
-        try{data=(await applyEdits(data,b.startFrom.edits,{weapon:n=>this._weaponData(n)})).data;}
+        try{data=(await applyEdits(data,b.startFrom.edits,this._editHelpers())).data;}
         catch(err){console.error(`${MODULE_ID} | applying changes failed`,err);return ui.notifications.error("Item Builder couldn't apply the changes to the starting item. See the console (F12).");}
       }
       delete data._id;

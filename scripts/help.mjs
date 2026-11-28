@@ -118,6 +118,15 @@ export const HELP_SECTIONS = [
         <dt>Adding</dt><dd><i>add, give it, include, grant, imbue it with, infuse it with, enchant it with, bestow, tack on, throw in, it also has, it now grants, plus, with</i> … any rule from the list above, such as <i>add resistance to fire damage</i>.</dd>
       </dl>
       <p>Anything it can't work out is listed under <b>Not understood (left out)</b> rather than guessed. The Basics tab shows what was changed, and anything to check.</p>
+      <h4>Using a magic item as a template</h4>
+      <p>Put any magic weapon or armor on any base item: <i>“Copy the Flame Tongue and make it a longsword”</i>, <i>“Vorpal Sword, but as a warhammer”</i>, <i>“Mithral Armor on plate”</i>, <i>“a +2 Weapon as a rapier”</i>. The item's own limits (<i>any sword</i>, <i>any medium or heavy armor</i>) don't apply: you choose.</p>
+      <ul>
+        <li>You get a real copy of the base item (its damage, properties, mastery, AC, Strength and stealth), named for it (<i>Flame Tongue Longsword</i>, <i>Rapier +2</i>), with the magic item's rarity, attunement, price, bonus, description and actions (Flame Tongue's <i>Engulf in Flames</i>, Giant Slayer's extra attack …).</li>
+        <li>Anything else the magic does (Frost Brand's extra cold damage, Vorpal Sword's critical hits) stays as an enchantment on the item, switched on, and can still be changed: <i>“… and fire damage instead of cold”</i>.</li>
+        <li>Items with several versions (<i>Weapon, +1, +2, or +3</i>) use the bonus you ask for.</li>
+        <li>A magic weapon or armor with its own base (Sun Blade, Dwarven Thrower, Dwarven Plate) is changed in place; weapons can even become armor or shields.</li>
+        <li>Ways to say it: <i>make it a / turn it into a / change it to a / as a / on a / for a / using a / built on a / based on a / apply it to a / with a … as the base / the base weapon is a / … version / … one</i>, or just name the base before or after the item: <i>a longsword Flame Tongue</i>, <i>Frost Brand rapier</i>.</li>
+      </ul>
       <h4>Weapon forms</h4>
       <p>Some weapons turn into other weapons, such as the Rod of Lordly Might's buttons. D&amp;D5e keeps weapon properties, mastery and the base weapon on the whole item, not on each attack, so Item Builder gives the item one <b>Form</b> enchantment per weapon it can become (for example <b>Greataxe Form</b>: Heavy, Two-Handed, Cleave mastery, counts as a greataxe).</p>
       <ul>

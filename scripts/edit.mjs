@@ -98,6 +98,9 @@ function nameForms(name) {
   const forms = new Set([n]);
   const plus = n.match(/^(.*?) \+(\d)$/);
   if ( plus ) { forms.add(`+${plus[2]} ${plus[1]}`); forms.add(`${plus[1]} +${plus[2]}`); }
+  // "Weapon, +1, +2, or +3": "+2 weapon", "weapon +2", "magic weapon" and the name as written.
+  const many = n.match(/^(.*?) \+1 \+2 or \+3$/);
+  if ( many ) { forms.add(normalize(name)); forms.add(`magic ${many[1]}`); for ( const b of [1, 2, 3] ) { forms.add(`+${b} ${many[1]}`); forms.add(`${many[1]} +${b}`); } }
   forms.add(n.replace(/-/g, " "));
   forms.add(n.replace(/'/g, ""));
   return [...forms].filter(f => f.length >= 3);
@@ -133,19 +136,35 @@ function itemAt(text, index) {
  * @param {object[]} ctx.itemIndex  Existing items that can be copied: {name, uuid, type}.
  * @returns {{base: object, rest: string, restRaw: string}|null}
  */
-export function findStartItem(raw, { itemIndex=[] }={}) {
+export function findStartItem(raw, { itemIndex=[], bases=[] }={}) {
   if ( !itemIndex.length ) return null;
   const text = normalize(raw);
   const lead = text.match(LEAD);
   const start = lead ? lead[0].length : 0;
-  const hit = itemAt(text.slice(start), itemIndex);
+  let hit = itemAt(text.slice(start), itemIndex);
+  // "a longsword Flame Tongue", "+1 plate Mithral Armor": a base item named before the magic item.
+  let prefix = "";
+  const BASE = bases.length ? `(?:\\+\\s?\\d\\s+)?(?:${[...new Set(bases)].sort((a, b) => b.length - a.length).map(baseForm).join("|")})` : null;
+  if ( !hit && BASE ) {
+    const m = text.slice(start).match(new RegExp(`^(?:${ARTICLE})?(${BASE})\\s+`));
+    if ( m ) {
+      const after = itemAt(text.slice(start + m[0].length), itemIndex);
+      if ( after ) { prefix = m[1]; hit = { ...after, end: m[0].length + after.end }; }
+    }
+  }
   if ( !hit ) return null;
   const end = start + hit.end;
-  const rest = text.slice(end).trim();
+  let rest = text.slice(end).trim();
   // Without a lead-in ("make", "copy" …) the name alone must be followed by a change, or be the whole request.
-  if ( !lead && rest && !/^(?:[,;:.!?-]|—|–|but\b|except\b|with\b|without\b|only\b|and\b|where\b|that\b|which\b|however\b|though\b|minus\b|plus\b|sans\b|w\/o\b|\()/.test(rest) ) return null;
+  if ( !lead && !prefix && rest && !/^(?:[,;:.!?-]|—|–|but\b|except\b|with\b|without\b|only\b|and\b|where\b|that\b|which\b|however\b|though\b|minus\b|plus\b|sans\b|w\/o\b|\()/.test(rest)
+    && !(BASE && new RegExp(`^${BASE}\\b`).test(rest)) && !readBase(rest.split(/[,;]/)[0].trim(), bases) ) return null;
   // Same position in the original text, to keep the capitals of new names.
-  const restRaw = sliceRaw(raw, text.length - rest.length);
+  let restRaw = sliceRaw(raw, text.length - rest.length);
+  // "+2 Weapon" picked from "Weapon, +1, +2, or +3": that bonus is a change too.
+  const pluses = text.slice(start, end).match(/\+\d/g) ?? [];
+  const named = pluses.length === 1 ? pluses[0].slice(1) : null;
+  if ( named && /\+1\b.*\+2\b.*\+3\b/.test(hit.entry.name) ) prefix = prefix ? `${prefix}; +${named}` : `+${named}`;
+  if ( prefix ) { rest = rest ? `${prefix}; ${rest}` : prefix; restRaw = restRaw ? `${prefix}; ${restRaw}` : prefix; }
   return { base: hit.entry, rest, restRaw };
 }
 
@@ -166,11 +185,14 @@ function sliceRaw(raw, from) {
 export function splitClauses(text, listWords=[]) {
   const out = [];
   const listRe = listWords.length ? new RegExp(`^(?:or\\s+|and\\s+)?(?:${listWords.map(esc).join("|")})\\b`, "i") : null;
+  // …and only when what came before ended in one too: "make it a greataxe, cold damage instead of fire" is two changes.
+  const listEnd = listWords.length ? new RegExp(`\\b(?:${listWords.map(esc).join("|")})(?:\\s+damage)?$`, "i") : null;
   for ( const part of String(text).split(HARD_SEP) ) {
     // Commas split too, unless what follows continues a list ("fire, cold and lightning damage").
     const segs = [];
     for ( const seg of part.split(/\s*,\s*/) ) {
-      if ( segs.length && (!seg.trim() || (listRe && listRe.test(seg.trim())) || /^\d/.test(seg.trim())) ) segs[segs.length - 1] += `, ${seg}`;
+      const prev = segs.at(-1)?.trim() ?? "";
+      if ( segs.length && (!seg.trim() || (listRe && listRe.test(seg.trim()) && listEnd?.test(prev)) || /^\d/.test(seg.trim())) ) segs[segs.length - 1] += `, ${seg}`;
       else segs.push(seg);
     }
     for ( const seg of segs ) for ( const piece of seg.split(SOFT_SEP) ) {
@@ -191,7 +213,7 @@ export function splitClauses(text, listWords=[]) {
  * @param {string[]} vocab.damageTypes  Damage type names (lower case).
  * @returns {{edits: object[], other: string[]}}  `other`: clauses for the normal Describe It reader.
  */
-export function parseEdits(rest, restRaw, { weapons=[], damageTypes=[] }={}) {
+export function parseEdits(rest, restRaw, { weapons=[], armor=[], damageTypes=[] }={}) {
   const listWords = [...damageTypes, "saving", "ability", "attack", "damage", "skill", "checks", "rolls", "or", "strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"];
   // "50,000 gp" is one number, not two clauses.
   const thousands = t => String(t).replace(/(\d),(?=\d{3}\b)/g, "$1");
@@ -199,14 +221,14 @@ export function parseEdits(rest, restRaw, { weapons=[], damageTypes=[] }={}) {
   const rawClauses = splitClauses(thousands(restRaw), listWords);
   const edits = [], other = [];
   clauses.forEach((c, i) => {
-    const found = readClause(c, rawClauses[i] ?? c, { weapons, damageTypes });
+    const found = readClause(c, rawClauses[i] ?? c, { weapons, armor, damageTypes });
     if ( found.length ) edits.push(...found.map(e => ({ ...e, clause: c })));
     else other.push(rawClauses[i] ?? c);
   });
   return { edits, other };
 }
 
-function readClause(c, raw, { weapons, damageTypes }) {
+function readClause(c, raw, { weapons, armor=[], damageTypes }) {
   const out = [];
   let m;
 
@@ -250,9 +272,25 @@ function readClause(c, raw, { weapons, damageTypes }) {
   if ( W ) {
     const pair = pickPair(c, W + WPART, W + WPART);
     if ( pair ) return [{ kind: "weapon", from: canon(pair.from, weapons), to: canon(pair.to, weapons), label: `Weapon: ${canon(pair.from, weapons)} → ${canon(pair.to, weapons)}` }];
-    // "make it a greataxe", "turn it into a greataxe", "as a greataxe" (the item's own weapon)
-    if ( (m = c.match(new RegExp(`^(?:${CHANGE}\\s+(?:it|this|the (?:item|weapon))\\s+${INTO}|(?:it )?${BECOMES}|it(?:'s| is)(?: now)?|as|use|uses)\\s+(?:an?\\s+|the\\s+)?${W}${WPART}$`))) )
-      return [{ kind: "weapon", from: "", to: canon(m[1], weapons), label: `Weapon: → ${canon(m[1], weapons)}` }];
+  }
+
+  // --- The base item: "make it a longsword", "as plate armor", "longsword version" (any weapon, armor or shield) ---
+  {
+    const bases = [...weapons, ...armor];
+    const asEdits = found => {
+      const edits = [{ kind: "base", to: found.name, label: `Base item: ${titleCase(found.name)}` }];
+      if ( found.bonus ) edits.push({ kind: "bonus", value: found.bonus, label: `Magic bonus: +${found.bonus}` });
+      return edits;
+    };
+    const found = readBase(c, bases);
+    if ( found ) return asEdits(found);
+    // "as a rapier and fire damage instead of cold": the base, then another change.
+    const split = c.match(/^(.+?)\s+(?:and|&|with|but|plus)\s+(.+)$/);
+    const first = split ? readBase(split[1], bases) : null;
+    if ( first ) {
+      const restRaw = raw.slice(Math.max(0, raw.length - split[2].length));
+      return [...asEdits(first), ...readClause(split[2], restRaw, { weapons, armor, damageTypes })];
+    }
   }
 
   // --- Damage type swap ---
@@ -325,6 +363,44 @@ function readClause(c, raw, { weapons, damageTypes }) {
   }
 
   return col;
+}
+
+/** A regex source matching a base item's name the ways people write it ("battle axe", "plate", "chainmail"). */
+function baseForm(name) {
+  const n = normalize(name).replace(/\s+armou?r$/, "");
+  const m = n.match(/^([a-z]{3,})(axe|sword|hammer|bow|club|star|staff|pick|spear|blade|mace|arm|mail|plate|shirt)$/);
+  const core = m ? `${esc(m[1])}[ -]?${m[2]}` : esc(n).replace(/\\ /g, "[ -]?").replace(/ /g, "[ -]?");
+  return `${core}(?:e?s)?(?:[ -]armou?r)?`;
+}
+const squash = s => normalize(s).replace(/\s+armou?r$/, "").replace(/[^a-z0-9]+/g, "");
+/** The catalog name a written base name stands for. */
+function baseName(word, bases) {
+  const w = squash(word).replace(/e?s$/, "");
+  return bases.find(b => squash(b) === squash(word)) ?? bases.find(b => squash(b).replace(/e?s$/, "") === w) ?? word;
+}
+
+/**
+ * "make it a longsword", "turn it into plate armor", "as a +1 rapier", "on a greataxe", "longsword version",
+ * "the base weapon is a maul", "with a shield as its base", or just "longsword".
+ * @returns {{name: string, bonus: number}|null}
+ */
+export function readBase(c, bases=[]) {
+  if ( !bases.length ) return null;
+  const X = `(?:an?\\s+|the\\s+|some\\s+)?(?:\\+\\s?(\\d)\\s+)?(${[...new Set(bases)].sort((a, b) => b.length - a.length).map(baseForm).join("|")})`;
+  const THING = "(?:it|this|that|the (?:item|weapon|armou?r|shield|thing|template|base(?: item| weapon| armou?r)?|magic item))";
+  const KIND = "(?:version|variant|edition|form|one|kind|type|base|model|style|instead|copy)";
+  const patterns = [
+    `^(?:${CHANGE}|make|have|build|craft|forge|create|apply|put|place|use|base)\\s+${THING}(?:\\s+(?:to be|be|into|in to|to|as|on|onto|upon|out of|from|for|with|as if it were))?\\s+${X}(?:\\s+${KIND})?$`,
+    `^(?:as|on|onto|upon|for|in|into|using|use|uses|with|from|over|via|based on|built on|built from|made from|made as|applied to|apply (?:it|this) to|put (?:it|this) on|enchant|enchanting)\\s+${X}(?:\\s+(?:${KIND}|as (?:the|its) base))?$`,
+    `^${X}(?:\\s+${KIND}|\\s+as (?:the|its) base(?: (?:item|weapon|armou?r))?)?$`,
+    `^(?:(?:it|that|which|this)(?:'s| is| should be| will be| becomes| turns into| must be| has to be| was)|it'?s now|now|should be|becomes?|turns? into|is now)\\s+${X}(?:\\s+${KIND})?$`,
+    `^(?:the |its )?(?:base(?: item| weapon| armou?r)?|weapon(?: type)?|armou?r(?: type)?|item type|underlying (?:item|weapon|armou?r))\\s*(?:is|=|:|should be|becomes?|of|to|will be)?\\s*${X}$`
+  ];
+  for ( const p of patterns ) {
+    const m = c.match(new RegExp(p));
+    if ( m ) return { name: baseName(m[2], bases), bonus: m[1] ? Number(m[1]) : 0 };
+  }
+  return null;
 }
 
 /**
@@ -415,16 +491,26 @@ const activitiesOf = data => {
  * @param {Function} [helpers.weapon]  async (name) => the base weapon's data, for weapon swaps.
  * @returns {Promise<{data: object, log: string[], problems: string[]}>}
  */
-export async function applyEdits(source, edits, { weapon=async () => null }={}) {
-  const data = structuredClone(source);
+export async function applyEdits(source, edits, { weapon=async () => null, base=null, names=[] }={}) {
+  let data = structuredClone(source);
   data.system ??= {};
   data.system.description ??= { value: "", chat: "" };
   const log = [], problems = [];
+  // A new base item comes first: the other changes apply to the rebuilt item.
+  const baseEdit = edits.find(e => e.kind === "base");
+  if ( baseEdit ) {
+    const bonus = edits.find(e => e.kind === "bonus")?.value ?? null;
+    data = await changeBase(data, baseEdit.to, { find: base ?? weapon, names, bonus, log, problems });
+    data.system ??= {};
+    data.system.description ??= { value: "", chat: "" };
+  }
   let html = String(data.system.description.value ?? "");
   const acts = () => activitiesOf(data);
 
   for ( const e of edits ) {
     switch ( e.kind ) {
+      case "base": break;
+
       case "name": data.name = e.value; log.push(`Named "${e.value}".`); break;
 
       case "rarity": data.system.rarity = e.value; log.push(e.value ? `Rarity set to ${e.label.replace(/^Rarity: /, "")}.` : "Made non-magical."); break;
@@ -630,6 +716,192 @@ async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
   setHtml(html);
   if ( changes.length ) log.push(`${cap(e.from || "Weapon")} → ${e.to}: ${changes.join("; ")}.`);
   else problems.push(`Nothing on the item is a ${e.from || "weapon"}.`);
+}
+
+/* -------------------------------------------- */
+/*  A new base item                             */
+/* -------------------------------------------- */
+
+const CHANGE_TYPES = { 0: "custom", 1: "multiply", 2: "add", 3: "downgrade", 4: "upgrade", 5: "override" };
+const changesOf = e => e?.system?.changes ?? e?.changes ?? [];
+const typeOf = c => c.type ?? CHANGE_TYPES[c.mode] ?? "add";
+const isArmor = d => d?.type === "equipment" && (!!d.system?.armor?.value || ["light", "medium", "heavy", "shield"].includes(d.system?.type?.value));
+const isWeapon = d => d?.type === "weapon";
+const listOf = v => Array.isArray(v) ? [...v] : v instanceof Set ? [...v] : [];
+/** Material and magic properties travel with the magic; shape properties (Heavy, Finesse, stealth …) come from the base. */
+const SHAPE = new Set([...WEAPON_PROPS, "stealthDisadvantage"]);
+
+/** The activity that enchants another item with this item's magic (the 2024 "any sword" items). */
+function mainEnchant(data) {
+  return activitiesOf(data).find(([, a]) => a?.type === "enchant" && !a.enchant?.self && (a.effects ?? []).length) ?? null;
+}
+
+/** A magic item meant to be laid over a base item ("Weapon (Any Sword)"), rather than a weapon of its own. */
+export function isTemplateItem(data) {
+  if ( mainEnchant(data) ) return true;
+  const lead = textOf(data?.system?.description?.value).slice(0, 160);
+  return !data?.system?.type?.baseItem && /\b(?:weapon|armou?r)\s*\(\s*any\b/i.test(lead);
+}
+
+/** The name of an item's own base ("longsword") from its id, using the catalog names. */
+function ownBaseName(data, names) {
+  const id = String(data?.system?.type?.baseItem ?? "");
+  if ( !id ) return "";
+  return names.find(n => squash(n) === id || squash(n) === squash(id)) ?? "";
+}
+
+/**
+ * Put an item's magic on another base item: "Copy the Flame Tongue and make it a longsword".
+ * Templates (and changes between weapons and armor) are rebuilt on the base; a real weapon or armor is changed in place.
+ */
+async function changeBase(source, toName, { find, names, bonus, log, problems }) {
+  const target = await find(toName);
+  if ( !target ) { problems.push(`No base item called "${toName}" was found.`); return source; }
+  const sameKind = (isWeapon(source) && isWeapon(target)) || (isArmor(source) && isArmor(target));
+  if ( !isTemplateItem(source) && sameKind && source.system?.type?.baseItem ) {
+    const fromName = ownBaseName(source, names);
+    const data = structuredClone(source);
+    if ( isWeapon(source) ) {
+      let html = String(data.system.description?.value ?? "");
+      await swapWeapon(data, { from: fromName, to: target.name }, async n => (n === target.name ? target : await find(n)), log, problems, h => { html = h; }, () => html);
+      data.system.description.value = html;
+    } else {
+      swapArmor(data, target, fromName, log);
+    }
+    if ( fromName ) data.name = swapWord(data.name, fromName, target.name);
+    return data;
+  }
+  return rebuildOn(source, target, { bonus, log, problems, names });
+}
+
+/** Armor in place: "Dwarven Plate, but make it chain mail". */
+function swapArmor(data, target, fromName, log) {
+  const t = target.system ?? {};
+  data.system.armor = { ...(data.system.armor ?? {}), value: t.armor?.value ?? data.system.armor?.value, dex: t.armor?.dex ?? null };
+  data.system.type = { ...(data.system.type ?? {}), value: t.type?.value, baseItem: t.type?.baseItem };
+  data.system.strength = t.strength ?? null;
+  const keep = listOf(data.system.properties).filter(p => !SHAPE.has(p));
+  data.system.properties = [...new Set([...keep, ...listOf(t.properties).filter(p => SHAPE.has(p))])];
+  if ( t.weight ) data.system.weight = structuredClone(t.weight);
+  if ( fromName ) data.system.description.value = swapWord(String(data.system.description.value ?? ""), fromName, target.name);
+  log.push(`Base armor ${fromName || "changed"} → ${target.name}: AC ${t.armor?.value ?? "?"}${t.type?.value ? `, ${t.type.value}` : ""}.`);
+}
+
+/**
+ * Build the item from the base item, then lay the magic over it the way D&D5e's enchanting would, but without the
+ * template's limits: name, rarity, attunement, price, properties and bonus are written into the item; anything else
+ * the enchantment changes stays as an enchantment on the item. Its extra actions and effects come along.
+ */
+function rebuildOn(source, target, { bonus, log, problems, names }) {
+  const S = source, data = structuredClone(target);
+  delete data._id;
+  data.system ??= {};
+  data.effects = [...(data.effects ?? [])];
+  const armorBase = isArmor(data);
+  const bonusKey = armorBase ? "armor.magicalBonus" : "magicalBonus";
+  const effects = new Map((S.effects ?? []).map(e => [e._id, e]));
+  const main = mainEnchant(S);
+  const profiles = main?.[1].effects ?? [];
+  const profileBonus = p => {
+    const c = changesOf(effects.get(p._id)).find(x => /magicalBonus$/.test(x.key));
+    return c ? Number(c.value) : null;
+  };
+  const profile = profiles.find(p => bonus !== null && profileBonus(p) === bonus) ?? profiles[0] ?? null;
+  const ench = profile ? effects.get(profile._id) : null;
+
+  // The template's own magic settings first, then the enchantment's.
+  const set = (path, v) => {
+    const parts = path.split(".");
+    let o = data.system;
+    for ( const k of parts.slice(0, -1) ) o = o[k] ??= {};
+    o[parts.at(-1)] = v;
+  };
+  const get = path => path.split(".").reduce((o, k) => o?.[k], data.system);
+  if ( S.system?.rarity ) data.system.rarity = S.system.rarity;
+  if ( S.system?.attunement ) data.system.attunement = S.system.attunement;
+  const magicProps = listOf(S.system?.properties).filter(p => !SHAPE.has(p));
+  data.system.properties = [...new Set([...listOf(data.system.properties), ...magicProps])];
+  const ownBonus = Number(S.system?.magicalBonus ?? S.system?.armor?.magicalBonus) || 0;
+  if ( ownBonus ) set(bonusKey, ownBonus);
+  if ( S.system?.uses?.max ) data.system.uses = structuredClone(S.system.uses);
+  let name = S.name;
+  const sourceBase = ownBaseName(S, names);
+  if ( sourceBase && !ench ) name = swapWord(S.name, sourceBase, target.name);
+  if ( !ench && !main && !isTemplateItem(S) && S.system?.price?.value ) data.system.price = structuredClone(S.system.price);
+
+  const leftover = [];
+  for ( const c of changesOf(ench) ) {
+    const type = typeOf(c), v = c.value;
+    const key = String(c.key ?? "").replace(/^system\.armor\.magicalBonus$|^system\.magicalBonus$/, `system.${bonusKey}`);
+    switch ( key ) {
+      case "name": name = type === "override" ? String(v).replace("{}", target.name) : name; break;
+      case "img": data.img = String(v); break;
+      case "system.description.value": break;
+      case "system.unidentified.name": case "system.unidentified.description":
+        set(key.slice(7), String(v).replace("{}", key.endsWith("name") ? target.name : String(get(key.slice(7)) ?? ""))); break;
+      case "system.properties": {
+        const props = new Set(listOf(data.system.properties));
+        for ( const x of String(v).split(/[\s,]+/).filter(Boolean) ) { if ( x.startsWith("-") ) props.delete(x.slice(1)); else props.add(x); }
+        data.system.properties = [...props];
+        break;
+      }
+      case "system.price.value":
+        data.system.price ??= { value: 0, denomination: "gp" };
+        data.system.price.value = type === "add" ? (Number(data.system.price.value) || 0) + (Number(v) || 0) : Number(v) || 0;
+        break;
+      case "system.damage.base.types": {
+        const list = Array.isArray(v) ? v : String(v).split(/[\s,]+/).filter(Boolean);
+        data.system.damage ??= {}; data.system.damage.base ??= {};
+        data.system.damage.base.types = type === "add" ? [...new Set([...listOf(data.system.damage.base.types), ...list])] : list;
+        break;
+      }
+      case "system.rarity": case "system.attunement": case "system.price.denomination": case "system.strength": case "system.proficient":
+      case `system.${bonusKey}`: case "system.damage.base.bonus":
+        if ( key === "system.strength" ) set("strength", Number(v) || null);
+        else set(key.slice(7), /magicalBonus|proficient/.test(key) && v !== "" && !isNaN(Number(v)) ? Number(v) : v);
+        break;
+      default: leftover.push(c);
+    }
+  }
+  data.name = name;
+  if ( data.system.attunement ) data.system.attuned = false;
+
+  // Description: the magic item's, with "Weapon (Any Sword)" naming the base it is now.
+  let html = String(S.system?.description?.value ?? "");
+  html = html.replace(/\b(Weapon|Armou?r)(\s*)\((?:[^()]|\([^()]*\))*?\)/, (m, kind, sp) => `${armorBase ? "Armor" : "Weapon"}${sp}(${target.name})`);
+  if ( sourceBase ) html = swapWord(html, sourceBase, target.name);
+  data.system.description = { ...(data.system.description ?? {}), value: html };
+
+  // Anything else the enchantment does stays an enchantment on the item, switched on.
+  if ( ench && leftover.length ) {
+    const e = structuredClone(ench);
+    if ( Array.isArray(e.system?.changes) ) e.system.changes = leftover; else e.changes = leftover;
+    if ( e.system?.rider ) e.system.rider = { activities: [], effects: [], items: [] };
+    Object.assign(e, { transfer: true, disabled: false, origin: null });
+    data.effects.push(e);
+  }
+
+  // Its actions and effects (Engulf in Flames, Luck, Attack vs Giant …), except the enchanting itself.
+  const otherProfiles = new Set(profiles.map(p => p._id));
+  const baseAttack = activitiesOf(data).some(([, a]) => a.type === "attack");
+  const acts = Array.isArray(data.system.activities) ? Object.fromEntries(data.system.activities.map(a => [a._id, a])) : { ...(data.system.activities ?? {}) };
+  const added = [];
+  for ( const [id, a] of activitiesOf(S) ) {
+    if ( main && id === main[0] ) continue;
+    if ( baseAttack && a.type === "attack" && !String(a.name ?? "").trim() ) continue;
+    acts[id] = structuredClone(a); added.push(a.name || cap(a.type));
+  }
+  data.system.activities = acts;
+  for ( const e of S.effects ?? [] ) {
+    if ( otherProfiles.has(e._id) ) continue;
+    if ( data.effects.some(x => x._id === e._id) ) continue;
+    data.effects.push(structuredClone(e));
+  }
+  if ( (profile?.riders?.item ?? []).length ) problems.push(`${S.name} also gives other items when enchanting; add them by hand if you want them.`);
+
+  const which = profiles.length > 1 && ench ? ` (${ench.name})` : "";
+  log.push(`Built on a ${target.name}: ${S.name}${which} magic applied${added.length ? `, with ${added.join(", ")}` : ""}${leftover.length ? "; the rest of its magic is an enchantment on the item" : ""}.`);
+  return data;
 }
 
 /**
