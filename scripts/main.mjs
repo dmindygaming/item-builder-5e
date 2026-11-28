@@ -1782,6 +1782,11 @@ class ItemBuilder5e extends ApplicationV2 {
         ui.notifications.info(`Item Builder: Updated "${item.name}".`);
       }else{
         item=await Item.create(data,{renderSheet:false});
+        // D&D5e switches every enchantment on when an item is created; put each effect back as it was built
+        // (Flame Tongue's Ablaze stays off until Engulf in Flames is used).
+        const wanted=new Map((data.effects??[]).filter(e=>e._id).map(e=>[e._id,!!e.disabled]));
+        const fix=item.effects.filter(e=>wanted.has(e.id)&&e.disabled!==wanted.get(e.id)).map(e=>({_id:e.id,disabled:wanted.get(e.id)}));
+        if(fix.length)await item.updateEmbeddedDocuments("ActiveEffect",fix);
         await syncSpellGrants(item);
         await syncRuleEffects(item);
         await syncReactions(item);

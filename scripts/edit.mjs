@@ -513,7 +513,7 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
 
       case "name": data.name = e.value; log.push(`Named "${e.value}".`); break;
 
-      case "rarity": data.system.rarity = e.value; log.push(e.value ? `Rarity set to ${e.label.replace(/^Rarity: /, "")}.` : "Made non-magical."); break;
+      case "rarity": setRarity(data.system, e.value); log.push(e.value ? `Rarity set to ${e.label.replace(/^Rarity: /, "")}.` : "Made non-magical."); break;
 
       case "attunement":
         data.system.attunement = e.value;
@@ -722,6 +722,13 @@ async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
 /*  A new base item                             */
 /* -------------------------------------------- */
 
+/** Rarity lives in `rarities` (a list) on D&D5e 6, and in `rarity` before that. */
+function setRarity(system, value) {
+  if ( "rarities" in system ) { system.rarities = value ? [value] : []; delete system.rarity; }
+  else system.rarity = value;
+}
+const rarityOf = system => system?.rarity || (Array.isArray(system?.rarities) ? system.rarities[0] : "") || "";
+
 const CHANGE_TYPES = { 0: "custom", 1: "multiply", 2: "add", 3: "downgrade", 4: "upgrade", 5: "override" };
 const changesOf = e => e?.system?.changes ?? e?.changes ?? [];
 const typeOf = c => c.type ?? CHANGE_TYPES[c.mode] ?? "add";
@@ -817,7 +824,7 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
     o[parts.at(-1)] = v;
   };
   const get = path => path.split(".").reduce((o, k) => o?.[k], data.system);
-  if ( S.system?.rarity ) data.system.rarity = S.system.rarity;
+  if ( rarityOf(S.system) ) setRarity(data.system, rarityOf(S.system));
   if ( S.system?.attunement ) data.system.attunement = S.system.attunement;
   const magicProps = listOf(S.system?.properties).filter(p => !SHAPE.has(p));
   data.system.properties = [...new Set([...listOf(data.system.properties), ...magicProps])];
@@ -855,7 +862,8 @@ function rebuildOn(source, target, { bonus, log, problems, names }) {
         data.system.damage.base.types = type === "add" ? [...new Set([...listOf(data.system.damage.base.types), ...list])] : list;
         break;
       }
-      case "system.rarity": case "system.attunement": case "system.price.denomination": case "system.strength": case "system.proficient":
+      case "system.rarity": case "system.rarities": setRarity(data.system, Array.isArray(v) ? v[0] ?? "" : String(v)); break;
+      case "system.attunement": case "system.price.denomination": case "system.strength": case "system.proficient":
       case `system.${bonusKey}`: case "system.damage.base.bonus":
         if ( key === "system.strength" ) set("strength", Number(v) || null);
         else set(key.slice(7), /magicalBonus|proficient/.test(key) && v !== "" && !isNaN(Number(v)) ? Number(v) : v);
