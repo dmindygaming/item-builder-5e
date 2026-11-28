@@ -2,6 +2,29 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.3.0 Describe It: start from an existing item
+
+- **Describe It can start from an existing magic item** (from your compendiums or the Items sidebar) and change it: *"Make the Rod of Lordly Might, but change the battleaxe head to a greataxe."*
+  - The item is copied with its attacks, saves, effects, uses and description, then the changes are listed to tick or untick. The original is never changed.
+  - The Basics tab shows what changed, plus anything worth checking.
+- **What it can change:**
+  - **Weapon forms.** The matching attack gets the new weapon's damage. A form the new weapon can't use is removed (a greataxe has no versatile grip). The description is reworded.
+  - **Damage type**, including inside enchantments.
+  - **Damage dice.**
+  - **Magic bonus.**
+  - **Save DC.**
+  - **Charges, and how they recharge.**
+  - **Rarity, attunement, price and name.**
+- **Removing a part** removes its activities, its effects and its description paragraph.
+- **Adding rules** uses the normal Describe It reader.
+- **Many synonyms are understood:**
+  - Starting from the item: make, copy, clone, base it on, a version of…
+  - Joining changes: but, except, however, with, and, plus…
+  - Changing: swap, replace, turn into, X instead of Y, X becomes Y…
+  - Removing: remove, delete, drop, get rid of, without, minus, no longer has…
+  - Adding: add, give it, include, grant, imbue it with…
+- **Not understood (left out):** anything it can't work out is listed there rather than guessed.
+
 ## v1.2.5 D&D5e 6.1.1, and starting up alongside other modules
 
 - **Verified with D&D5e 6.1.1** (Foundry 14). Checked the hooks, data paths, activities, effects, damage and rest handling Item Builder relies on; nothing it uses changed.
