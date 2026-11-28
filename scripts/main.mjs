@@ -241,6 +241,8 @@ class ItemBuilder5e extends ApplicationV2 {
     this.builderData.description = ib.description ?? (item.system?.description?.value
       ? withoutProperties(String(item.system.description.value)).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
       : "");
+    // Remember the text as loaded: if it isn't edited, saving keeps the item's own formatted description.
+    this._loadedDescription = { text: this.builderData.description, html: withoutProperties(String(item.system?.description?.value ?? "")) };
     this.builderData.rarity = ib.baseRarity ?? readRarity(item.system);
     // Read the stored value: D&D5e blanks the prepared one on items not marked Magical.
     this.builderData.attunement = normalizeAttunement(item._source?.system?.attunement ?? item.system?.attunement, item._source?.system?.attuned ?? item.system?.attuned).attunement;
@@ -1658,6 +1660,8 @@ class ItemBuilder5e extends ApplicationV2 {
     data.system.description.value=b.description.trim()?`<p>${esc(b.description).replace(/\n/g,"<br>")}</p>`:"";
     // A started-from item keeps its own formatted description unless its text was edited here.
     if(startedHtml!==null&&b.description.trim()===String(b.startFrom.descText??"").trim())data.system.description.value=startedHtml;
+    // Editing: an unchanged description keeps its paragraphs, headings and links (and its weapon forms' headings).
+    else if(this.editItem&&this._loadedDescription&&b.description.trim()===String(this._loadedDescription.text??"").trim()&&this._loadedDescription.html)data.system.description.value=this._loadedDescription.html;
     if(b.category==="feat"){
       // Prerequisites go in D&D5e's own Requirements field.
       const req=[];

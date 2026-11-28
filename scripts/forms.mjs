@@ -27,9 +27,12 @@ const activitiesOf = data => {
 
 /** Paragraphs (and list items) of a description, with their bold lead-in ("Button 2"). */
 function blocksOf(html) {
-  return [...String(html ?? "").matchAll(/<(p|li|tr|h[1-6]|div)\b[^>]*>([\s\S]*?)<\/\1>/gi)].map(m => {
-    const text = textOf(m[0]);
-    const bold = m[0].match(/<(strong|b|em|i)\b[^>]*>([\s\S]*?)<\/\1>/i);
+  // Lines inside one paragraph (<br>) count as their own blocks too: "Button 1. …<br>Button 2. …".
+  const parts = [...String(html ?? "").matchAll(/<(p|li|tr|h[1-6]|div)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
+    .flatMap(m => m[2].split(/<br\s*\/?>/i).map(x => `<${m[1]}>${x}</${m[1]}>`));
+  return parts.map(part => {
+    const text = textOf(part);
+    const bold = part.match(/<(strong|b|em|i)\b[^>]*>([\s\S]*?)<\/\1>/i);
     let heading = textOf(bold?.[2] ?? "").replace(/[.:]+$/, "").trim();
     if ( !heading || heading.length > 40 || !text.startsWith(heading) ) heading = text.match(/^([A-Z][\w' ]{1,30}?)[.:]\s/)?.[1] ?? "";
     return { text, heading };
