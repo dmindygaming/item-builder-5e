@@ -148,8 +148,13 @@ export async function syncForms(item, { names=[], weapon=async () => null }={}) 
   const old = item.effects.filter(e => formOf(e)).map(e => e.id);
   if ( old.length ) await item.deleteEmbeddedDocuments("ActiveEffect", old);
   const { lines, effects, base } = await planForms(item.toObject(), { names, weapon });
-  if ( effects.length ) await item.createEmbeddedDocuments("ActiveEffect", effects);
-  if ( effects.length ) await item.setFlag(MODULE_ID, "forms", { base });
+  if ( effects.length ) {
+    // D&D5e switches an enchantment on when it is created on an item, so start every form switched off.
+    const made = await item.createEmbeddedDocuments("ActiveEffect", effects);
+    const off = made.filter(e => !e.disabled).map(e => ({ _id: e.id, disabled: true }));
+    if ( off.length ) await item.updateEmbeddedDocuments("ActiveEffect", off, { [MODULE_ID]: { formSwitch: true } });
+    await item.setFlag(MODULE_ID, "forms", { base });
+  }
   else if ( item.getFlag(MODULE_ID, "forms") ) await item.unsetFlag(MODULE_ID, "forms");
   return lines;
 }
