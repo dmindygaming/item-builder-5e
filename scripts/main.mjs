@@ -15,7 +15,7 @@ import { CLASS_CHOICES, REQUIREMENT_KINDS, REQUIREMENT_PENALTIES, registerRequir
 import { REACTION_EFFECTS, REACTION_TRIGGERS, reactionSummary, syncReactions } from "./reactions.mjs";
 import { ACTIVE_TRIGGERS, CLASS_ABILITY_SUGGESTIONS, RECHARGE_TARGETS, RECHARGE_TRIGGERS, rechargeSummary, registerRechargeHooks, syncRecharges } from "./recharge.mjs";
 import { parseDescription } from "./parse.mjs";
-import { applyEdits, findStartItem, parseEdits, ruleCandidates, normalize as normalizeText } from "./edit.mjs";
+import { applyEdits, findStartItem, parseEdits, readActivityEdit, ruleCandidates, splitClauses, normalize as normalizeText } from "./edit.mjs";
 import { planForms, registerFormHooks, syncForms } from "./forms.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
 import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
@@ -25,7 +25,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.3.4";
+const MODULE_VERSION = "1.4.0";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -618,7 +618,7 @@ class ItemBuilder5e extends ApplicationV2 {
     el.querySelector("[data-describe-read]")?.addEventListener("click",e=>{
       e.preventDefault(); this._capture();
       if(!this.describe.text.trim())return ui.notifications.warn("Write or paste a description first.");
-      try{this.describe.result=this._readEditRequest(this.describe.text)??parseDescription(this.describe.text,this._describeContext());}
+      try{this.describe.result=this._readEditRequest(this.describe.text)??this._readButtonRequest(this.describe.text)??parseDescription(this.describe.text,this._describeContext());}
       catch(err){console.error(`${MODULE_ID} | Describe It failed`,err);return ui.notifications.error("Item Builder couldn't read that description. See the console (F12) for details.");}
       if(!this.describe.result.findings.length)ui.notifications.info("Item Builder didn't recognize any rules in that description. Try wording like “resistance to fire damage” or “cast Misty Step once per long rest”.");
       this.render({force:true});
@@ -1039,6 +1039,24 @@ class ItemBuilder5e extends ApplicationV2 {
     return {findings,leftovers,start:findings[0].start};
   }
 
+  /**
+   * "Label the buttons by what they do" / "rename Button 2 to Cleaver" for the item being built or edited
+   * (no item named). The rest of the text is read as usual.
+   */
+  _readButtonRequest(text){
+    const edits=[],rest=[];
+    for(const sentence of String(text).split(/(?<=[.!?])\s+|\n+/).filter(s=>s.trim())){
+      const found=splitClauses(normalizeText(sentence)).map(c=>readActivityEdit(c,c)).filter(Boolean);
+      if(found.length)edits.push(...found.map(e=>({...e,clause:sentence.trim()})));
+      else rest.push(sentence);
+    }
+    if(!edits.length)return null;
+    const r=rest.length?parseDescription(rest.join(" "),this._describeContext()):{findings:[],leftovers:[]};
+    const b=this.builderData, current=!!(this.editItem||b.baseUuid);
+    if(!current)return {findings:r.findings,leftovers:[...r.leftovers,...edits.map(e=>({text:`${e.clause} (there is no item with buttons yet: pick a base item, or start from one: “Make a copy of the Rod of Lordly Might and label the buttons”)`,notUnderstood:true}))]};
+    return {findings:[...edits.map(e=>({edit:e,current:true,label:e.label,sentence:e.clause,tier:1})),...r.findings],leftovers:r.leftovers};
+  }
+
   /** Base weapon names and data, for weapon forms. */
   _formHelpers(){
     return {names:(this.catalog.weapons??[]).map(w=>w.name),weapon:n=>this._weaponData(n)};
@@ -1134,6 +1152,9 @@ class ItemBuilder5e extends ApplicationV2 {
       basics++;
       for(const p of result.problems)ui.notifications.warn(`Item Builder: ${p}`);
     }
+    // Button labels for the item being built or edited: made when it's saved.
+    const buttonEdits=picked.filter(f=>f.edit&&f.current).map(f=>foundry.utils.deepClone(f.edit));
+    if(buttonEdits.length){b.activityEdits=[...(b.activityEdits??[]),...buttonEdits];basics+=buttonEdits.length;ui.notifications.info("Item Builder will label the item's buttons when you save it.");}
     for(const f of picked.filter(f=>f.basics)){
       const x=f.basics; basics++;
       if(x.name)b.name=x.name;
@@ -1678,6 +1699,15 @@ class ItemBuilder5e extends ApplicationV2 {
       data={name:b.name.trim(),type:nativeType,img:nativeType==="background"?"icons/sundries/books/book-worn-brown.webp":nativeType==="feat"?"icons/svg/upgrade.svg":"icons/svg/item-bag.svg",system:{description:{value:"",chat:""}}};
     }
 
+    // "Label the buttons" / "rename Button 2 to …" asked for in Describe It.
+    if(b.activityEdits?.length&&data.system?.activities){
+      try{
+        const r=await applyEdits(data,b.activityEdits,this._editHelpers());
+        data=r.data;
+        for(const p of r.problems)ui.notifications.warn(`Item Builder: ${p}`);
+        b.activityEdits=[];
+      }catch(err){console.error(`${MODULE_ID} | labelling buttons failed`,err);}
+    }
     data.system ??= {};
     data.system.description ??= {value:"",chat:""};
     // The description is only what the GM wrote: no generated feature list in the item or its chat card.

@@ -253,6 +253,10 @@ function readClause(c, raw, { weapons, armor=[], damageTypes }) {
   const out = [];
   let m;
 
+  // --- Button labels: "label the buttons by what they do", "rename Button 2 to Greataxe Strike" ---
+  const act = readActivityEdit(c, raw);
+  if ( act ) return [act];
+
   // --- Name ---
   if ( (m = c.match(RENAME)) ) {
     const r = raw.match(RENAME);
@@ -424,6 +428,152 @@ export function readBase(c, bases=[]) {
   return null;
 }
 
+/* -------------------------------------------- */
+/*  Button labels                               */
+/* -------------------------------------------- */
+
+const ACT_NOUN = "(?:buttons?|activit(?:y|ies)|actions?|attacks?|options?|abilit(?:y|ies)|powers?|modes?|uses?|features?|properties|functions?|commands?|controls?|switches|settings?|choices|cards?)";
+const LABEL_VERB = "(?:label|re-?label|name|re-?name|title|re-?title|tag|caption|describe|identify|mark|annotate|explain|word|re-?word|spell out|clarify|fix)";
+const WHAT_THEY_DO = "(?:(?:what|how)\\s+(?:they|it|each(?:\\s+one)?|each\\s+\\w+|the\\s+\\w+|that\\s+\\w+)\\s+(?:do|does|is for|are for|works?|accomplish(?:es)?|achieves?)"
+  + "|(?:their|its|the)\\s+(?:effects?|functions?|purposes?|uses?|jobs?|results?|actions?|roles?)"
+  + "|descriptively|clearly|properly|meaningfully|sensibly|better|accordingly|plainly|in plain english|helpfully|informatively)";
+const LABELS = [
+  `^(?:please\\s+)?(?:also\\s+)?${LABEL_VERB}\\s+(?:all\\s+(?:of\\s+)?|each\\s+(?:of\\s+)?|every\\s+)?(?:the\\s+|its\\s+|their\\s+|his\\s+|her\\s+)?(?:item'?s\\s+|weapon'?s\\s+|rod'?s\\s+)?(?:${ACT_NOUN}|them|each one|everything)(?:\\s+(?:names?|labels?|titles?))?`
+    + `(?:\\s+(?:with|by|for|after|based on|according to|to (?:say|show|match|describe|reflect|explain|tell|state|indicate)|so (?:they|it|that they) (?:say|says|show|shows|describe|match|tell)|as|by))?(?:\\s+${WHAT_THEY_DO})?$`,
+  `^(?:give|make|use|add|put|write|set)\\s+(?:the\\s+|its\\s+|each\\s+|every\\s+|all\\s+(?:the\\s+)?)?(?:${ACT_NOUN}\\s+)?(?:an?\\s+)?(?:descriptive|clear|clearer|better|real|proper|meaningful|useful|helpful|readable|sensible|good|accurate|plain(?: english)?)\\s+(?:${ACT_NOUN}\\s+)?(?:names?|labels?|titles?)(?:\\s+(?:to|for|on)\\s+(?:the\\s+|its\\s+|each\\s+)?${ACT_NOUN})?$`,
+  `^(?:descriptive|clear|clearer|better|proper|meaningful|readable|accurate)\\s+(?:${ACT_NOUN}\\s+)?(?:names?|labels?)$`,
+  `^(?:the\\s+)?${ACT_NOUN}(?:\\s+(?:names?|labels?))?\\s+(?:should|must|need to|ought to|have to|will)?\\s*(?:be\\s+)?(?:labell?ed|named|titled|called|say|show|describe|tell|explain|state)\\s+(?:by|for|after|with|as)?\\s*${WHAT_THEY_DO}$`,
+  `^(?:make|have|let)\\s+(?:the\\s+|its\\s+|each\\s+)?${ACT_NOUN}\\s+(?:say|show|describe|tell|explain|state)\\s+${WHAT_THEY_DO}$`,
+  `^(?:make|have)\\s+(?:the\\s+)?(?:${ACT_NOUN}\\s+)?(?:names?|labels?)\\s+(?:descriptive|clear|clearer|better|meaningful|readable|accurate)$`
+].map(p => new RegExp(p, "i"));
+const ITEM_REF = /^(?:it|this|that|the (?:new )?(?:item|weapon|armou?r|thing|copy|new one)|the rod|the staff|the wand|the ring|the cloak)$/i;
+const ACT_RENAME = [
+  /^(?:re-?name|re-?label|re-?title|label|call|name|title)\s+(?:the\s+)?(.+?)(?:'s)?(?:\s+(?:name|label|title))?\s+(?:to|as|into)\s+["“'‘]?(.+?)["”'’]?$/i,
+  /^(?:call|name|label|title)\s+(?:the\s+)?((?:button|option|mode|power|form|setting)\s*#?\s*\w+(?:\s+(?:attack|activity|action|button|option))?|.+?\s+(?:button|attack|activity|action|option))\s+["“'‘]?(.+?)["”'’]?$/i,
+  /^(?:the\s+)?(.+?)\s+(?:should|must|will|is to)?\s*(?:be\s+)?(?:called|named|labell?ed|titled|renamed(?:\s+to)?)\s+["“'‘]?(.+?)["”'’]?$/i,
+  /^(?:the\s+)?(.+?)\s*(?:->|→|=>|:)\s*["“'‘]?(.+?)["”'’]?$/i
+];
+
+/** "label the buttons by what they do" or "rename Button 2 to Greataxe Strike". */
+export function readActivityEdit(c, raw=c) {
+  if ( LABELS.some(re => re.test(c)) ) return { kind: "labels", label: "Label the buttons by what they do" };
+  for ( const re of ACT_RENAME ) {
+    const m = c.match(re); if ( !m ) continue;
+    const from = m[1].trim(), mr = String(raw).match(re);
+    const to = (mr?.[2] ?? m[2]).replace(/[.!]+$/, "").trim();
+    if ( !from || !to || ITEM_REF.test(from) ) continue;
+    // Only things that name a button or action: "Button 2", "the spear attack", "Drain Life button"; arrow/colon forms need a button word.
+    const actWord = new RegExp(`\\b${ACT_NOUN}\\b|\\battack\\b|\\bsave\\b|^(?:button|option|mode)\\s*#?\\s*\\w+$`, "i");
+    // A button word is needed ("rename the sword to …" renames the item); "relabel X to Y" is always a button.
+    if ( !actWord.test(from) && !/^re-?label\b/i.test(c) ) continue;
+    if ( /^(?:the\s+)?(?:name|item name)$/i.test(from) ) continue;
+    return { kind: "actName", from, to: titleCase(to), label: `Button: ${titleCase(from)} → ${titleCase(to)}` };
+  }
+  return null;
+}
+
+const GENERIC_NAME = /^(?:midi\s+)?(?:attack|save|saving throw|utility|use|cast|heal|healing|damage|check|enchant|summon|forward|transform|activate|activation|effect|roll|button|option|action|ability|power)?$/;
+const GENERIC_LEAD = /^(?:button|option|mode|form|setting|power|use|effect|ability|feature|property|function|switch|stud|rune|gem|face|charge|stage|tier|step|phase|command|word)\s*#?\s*(?:\d+|[a-z]|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth|sixth)\b/;
+const GENERIC_TAIL = /^(?:(?:versatile|two[- ]?handed|one[- ]?handed|melee|ranged|thrown|weapon|spell|main|alt(?:ernate)?|secondary|primary|\d+)\s+)*(?:attack|save|saving throw|use|activation|effect|roll|damage|heal|healing|utility|cast|enchant|summon)?$/;
+const ABILITY_SHORT = { str: "Str", dex: "Dex", con: "Con", int: "Int", wis: "Wis", cha: "Cha" };
+const titleWords = s => String(s).replace(/\b[a-z]/g, ch => ch.toUpperCase());
+
+/** Is this action's name generic ("Button 2 Attack", "Attack", "")? */
+function isGenericName(name, heading) {
+  const n = normalize(name).replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  if ( GENERIC_NAME.test(n) ) return true;
+  const lead = n.match(GENERIC_LEAD);
+  if ( lead && GENERIC_TAIL.test(n.slice(lead[0].length).trim()) ) return true;
+  const h = normalize(heading ?? "").replace(/[^a-z0-9 ]+/g, " ").trim();
+  return !!h && n.startsWith(h) && GENERIC_TAIL.test(n.slice(h.length).trim());
+}
+
+/** Rename an item's generic buttons after what they do: "Button 2 Attack" -> "Button 2: Greataxe Attack". */
+function labelActivities(data, names, log) {
+  const all = blocks(data.system?.description?.value).map(b => ({ ...b, heading: headingOf(b) })).filter(b => b.heading);
+  const effects = new Map((data.effects ?? []).map(e => [e._id, e]));
+  const own = ownBaseName(data, names);
+  const physical = new Set(["bludgeoning", "piercing", "slashing"]);
+  const changed = [], used = new Set(activitiesOf(data).map(([, a]) => normalize(a.name ?? "")));
+  for ( const [, a] of activitiesOf(data) ) {
+    const name = String(a.name ?? "");
+    const nn = normalize(name).replace(/[^a-z0-9 ]+/g, " ");
+    const block = all.filter(b => new RegExp(`(?:^|\\s)${esc(normalize(b.heading).replace(/[^a-z0-9 ]+/g, " ").trim())}(?:\\s|$)`).test(nn))
+      .sort((x, y) => y.heading.length - x.heading.length)[0] ?? null;
+    if ( !isGenericName(name, block?.heading) ) continue;
+    const parts = a.damage?.parts ?? [];
+    const types = [...new Set(parts.flatMap(partTypes))];
+    const special = types.filter(t => !physical.has(t)).map(titleWords);
+    const genericHeading = block && GENERIC_LEAD.test(normalize(block.heading));
+    let what = "";
+    if ( a.type === "attack" ) {
+      const ws = block ? weaponNamesIn(block.text, names) : [];
+      const weapon = ws.length ? ws.slice(0, 2).join("/") : (!block ? own : "");
+      const twoHanded = /versatile|two[- ]?hand/i.test(name);
+      if ( weapon ) what = `${titleWords(weapon)} Attack${twoHanded ? " (Two-Handed)" : ""}${special.length ? ` (${special.join(", ")})` : ""}`;
+      else if ( block && !genericHeading ) what = block.heading;
+      else what = special.length ? `${special.join(" and ")} Attack` : types.length ? `${types.map(titleWords).join("/")} Attack` : "Weapon Attack";
+    } else if ( block && !genericHeading ) what = block.heading;
+    else if ( a.type === "save" ) {
+      const abl = [...(Array.isArray(a.save?.ability) ? a.save.ability : a.save?.ability instanceof Set ? [...a.save.ability] : [a.save?.ability])].filter(Boolean).map(x => ABILITY_SHORT[x] ?? titleWords(x));
+      const conds = (a.effects ?? []).map(r => effects.get(r._id)?.name).filter(Boolean);
+      const vs = conds.length ? conds.join("/") : types.length ? `${types.map(titleWords).join("/")} Damage` : "";
+      what = `${abl.join("/") || "Saving"} Save${vs ? ` vs ${vs}` : ""}`;
+    } else if ( a.type === "heal" ) what = "Healing";
+    else if ( a.type === "enchant" ) what = (a.effects ?? []).map(r => effects.get(r._id)?.name).filter(Boolean).join("/") || "Enchant";
+    else if ( a.type === "cast" ) what = "Cast a Spell";
+    else if ( a.type === "summon" ) what = "Summon";
+    else if ( block ) {
+      // The paragraph's first words: "Button 4. A climbing pole …" -> "A Climbing Pole".
+      const first = block.text.slice(block.heading.length).replace(/^[\s.:—–-]+/, "").split(/[.;,]/)[0].split(/\s+/).slice(0, 4).join(" ");
+      what = titleWords(first);
+    }
+    if ( !what ) continue;
+    let label = genericHeading ? `${block.heading}: ${what}` : what;
+    if ( normalize(label) === normalize(name) ) continue;
+    let n = 2; const baseLabel = label;
+    while ( used.has(normalize(label)) ) label = `${baseLabel} (${n++})`;
+    used.add(normalize(label));
+    changed.push(`${name ? `"${name}"` : "the unnamed attack"} → "${label}"`);
+    a.name = label;
+  }
+  log.push(changed.length ? `Buttons labelled: ${changed.join(", ")}.` : "The buttons already say what they do.");
+}
+
+/** Weapons named in a text, in order (the same matching as weapon forms). */
+function weaponNamesIn(text, names) {
+  const found = [];
+  const t = normalize(text);
+  for ( const n of names ) {
+    const m = t.match(new RegExp(`\\b${esc(normalize(n)).replace(/ /g, "[ -]?")}(?:e?s)?\\b`));
+    if ( m ) found.push({ n, i: m.index, len: n.length });
+  }
+  found.sort((x, y) => x.i - y.i || y.len - x.len);
+  const out = [];
+  for ( const f of found ) if ( !out.some(o => f.i >= o.i && f.i < o.i + o.len) ) out.push(f);
+  return out.map(f => f.n);
+}
+
+/** "rename Button 2 to Greataxe Strike": the actions it names get the new name. */
+function renameActivity(data, e, log, problems) {
+  const from = normalize(e.from).replace(/^the\s+/, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+  const bare = from.replace(/\s+(?:button|attack|activity|action|option)$/, "");
+  const acts = activitiesOf(data).filter(([, a]) => {
+    const n = normalize(a.name ?? "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ");
+    return n === from || n === bare || new RegExp(`(?:^|\\s)${esc(bare)}(?:\\s|$)`).test(n) || (!n.trim() && a.type === "attack" && /^(?:the\s+)?(?:attack|weapon attack|base attack|normal attack|plain attack)$/.test(from));
+  });
+  if ( !acts.length ) { problems.push(`No button called "${e.from}" was found to rename.`); return; }
+  const done = [];
+  for ( const [, a] of acts ) {
+    const old = String(a.name ?? "");
+    // Several matches ("Button 2 Attack", "Button 2 Versatile Attack"): keep what tells them apart.
+    const extra = acts.length > 1 ? normalize(old).replace(new RegExp(`(?:^|\\s)${esc(bare)}(?:\\s|$)`), " ").replace(/\b(?:attack|button|activity|action)\b/g, " ").replace(/\s+/g, " ").trim() : "";
+    a.name = extra ? `${e.to} (${titleWords(extra)})` : e.to;
+    done.push(`"${old || "Attack"}" → "${a.name}"`);
+  }
+  log.push(`Renamed ${done.join(", ")}.`);
+}
+
 /**
  * "change A to B", "replace A with B", "swap A for B", "B instead of A", "A becomes B", "use B rather than A".
  * @returns {{from: string, to: string}|null}
@@ -531,6 +681,8 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
   for ( const e of edits ) {
     switch ( e.kind ) {
       case "base": break;
+      case "labels": break;
+      case "actName": renameActivity(data, e, log, problems); break;
 
       case "name": data.name = e.value; log.push(`Named "${e.value}".`); break;
 
@@ -670,6 +822,8 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
     }
   }
   data.system.description.value = html;
+  // Labels last, so they describe the item after every other change (a greataxe head is labelled Greataxe).
+  if ( edits.some(e => e.kind === "labels") ) labelActivities(data, names, log);
   return { data, log, problems };
 }
 

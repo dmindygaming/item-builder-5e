@@ -118,6 +118,14 @@ export const HELP_SECTIONS = [
         <dt>Adding</dt><dd><i>add, give it, include, grant, imbue it with, infuse it with, enchant it with, bestow, tack on, throw in, it also has, it now grants, plus, with</i> … any rule from the list above, such as <i>add resistance to fire damage</i>.</dd>
       </dl>
       <p>Anything it can't work out is listed under <b>Not understood (left out)</b> rather than guessed. The Basics tab shows what was changed, and anything to check.</p>
+      <h4>Labelling the buttons</h4>
+      <p>Items with several actions often have buttons that don't say what they do (<i>Button 2 Attack</i>, <i>Attack</i>, <i>Option 1 Save</i>). Ask Describe It to label them: <i>“Make a copy of the Rod of Lordly Might and label the buttons with what they do”</i>, or just <i>“Label the buttons”</i> while editing an item or with a base item chosen.</p>
+      <ul>
+        <li>Each generic button is named for what it does, keeping which button it is: <i>Button 2: Greataxe Attack</i>, <i>Button 2: Battleaxe Attack (Two-Handed)</i>, <i>Button 1: Longsword/Shortsword Attack (Fire)</i>, <i>Mace Attack</i>, <i>Option 1: Dex Save vs Fire Damage</i>, <i>Option 2: Wis Save vs Frightened</i>, <i>Option 3: Healing</i>.</li>
+        <li>Buttons that already have a real name (<i>Drain Life</i>, <i>Engulf in Flames</i>) are left alone. Labels are made after every other change, so a battleaxe head changed to a greataxe is labelled <i>Greataxe</i>.</li>
+        <li>Ways to say it: <i>label / name / rename / relabel / title</i> the <i>buttons / actions / attacks / activities / options</i> (<i>by / with / after</i> what they do); <i>give the buttons descriptive / clear names</i>; <i>the buttons should say what they do</i>; <i>descriptive button names</i>.</li>
+        <li>Rename one button yourself: <i>“rename Button 2 to Cleaver”</i>, <i>“call button 3 Impaling Spear”</i>, <i>“the Drain Life button should be called Soul Siphon”</i>, <i>“relabel Drain Life to Soul Siphon”</i>, <i>“button 1 → Flame Blade”</i>. If a button has two attacks (one-handed and two-handed), both are renamed and told apart: <i>Cleaver</i>, <i>Cleaver (Versatile)</i>.</li>
+      </ul>
       <h4>Using a magic item as a template</h4>
       <p>Put any magic weapon or armor on any base item: <i>“Copy the Flame Tongue and make it a longsword”</i>, <i>“Vorpal Sword, but as a warhammer”</i>, <i>“Mithral Armor on plate”</i>, <i>“a +2 Weapon as a rapier”</i>. The item's own limits (<i>any sword</i>, <i>any medium or heavy armor</i>) don't apply: you choose.</p>
       <ul>
