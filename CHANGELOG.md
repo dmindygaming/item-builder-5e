@@ -2,6 +2,13 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.3.4 Magic weapons keep their own damage type on a new base
+
+- **Changing a magic weapon's base no longer replaces its own damage type.** *"Make a copy of the Sun Blade, but make it a greatsword"* now gives 2d6 radiant, not 2d6 slashing.
+  - A weapon whose damage is the ordinary physical type of its base (Dwarven Thrower) still takes the new weapon's type.
+  - A damage bonus on the weapon is kept too.
+- **Links in the description point at the new base.** Before, *Weapon (Greatsword)* still opened the Longsword. This applies to templates too (*Flame Tongue Longsword*).
+
 ## v1.3.3 "Make a copy of …"
 
 - **Describe It now recognizes the item after "a copy of" and similar wording.** For example *"Make a copy of the Sun Blade, but make it a greatsword"*.
