@@ -2,6 +2,12 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.3.3 "Make a copy of …"
+
+- **Describe It now recognizes the item after "a copy of" and similar wording.** For example *"Make a copy of the Sun Blade, but make it a greatsword"*.
+  - Before, the item was missed and the request was read as a brand-new greatsword.
+  - Also understood: *make me a copy of*, *an exact copy of*, *copy of*, *a duplicate / clone / replica / version / variant of*, *make me a Sun Blade*, *make a new Sun Blade*, *another Sun Blade*, *can you make a replica of*.
+
 ## v1.3.2 Any magic item as a template
 
 - **Put any magic weapon or armor on any base item.** For example *"Copy the Flame Tongue and make it a longsword"*, *"Vorpal Sword, but as a warhammer"*, *"Mithral Armor on plate"* or *"a +2 Weapon as a rapier"*. The item's own limits (*any sword*, *any medium or heavy armor*) don't apply.
