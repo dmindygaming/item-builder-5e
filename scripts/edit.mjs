@@ -30,6 +30,12 @@ const LEAD = new RegExp("^(?:(?:ok(?:ay)?|so|hey|now|please|pls),?\\s+)*"
 
 const ARTICLE = "(?:the|a|an|my|our|your|that|this|its|it'?s|their)\\s+";
 
+// "make (me) a copy of", "an exact duplicate of", "another version of", "one more of" after (or without) a lead-in.
+const COPY_OF = new RegExp("^(?:of\\s+)?(?:(?:me|us|them|him|her)\\s+)?(?:(?:an?|another|one more|a new|a second|a fresh|the|some)\\s+)?"
+  + "(?:(?:exact|new|quick|fresh|custom|modified|second|perfect|identical|faithful|true|near|close)\\s+)?"
+  + "(?:(?:copy|copies|clone|duplicate|dupe|replica|reproduction|recreation|rendition|version|variant|variation|take|edit|remix|spin|twin|double|knock-?off|imitation|facsimile|mockup|reskin)"
+  + "\\s+(?:of|on|from|based on)\\s+)?");
+
 // Words that split the request into changes ("but", "except", "however" …).
 const HARD_SEP = /\s*(?:[;.!?]+|\s+-+\s+|—|–|\bbut(?:\s+(?:also|then|instead|with))?\b|\bexcept(?:\s+(?:that|for|with))?\b|\bexcepting\b|\bhowever\b|\balthough\b|\bthough\b|\byet\b|\bwhereas\b|\bonly\s+(?:that|with)\b|\bsave (?:that|for)\b|\bapart from\b|\baside from\b|\bbesides\b|\bas well as\b|\balong with\b|\btogether with\b|\bin addition(?:,|\s+to that)?\b|\badditionally\b|\balso\b|\bplus\b|\bthen\b|\bafter that\b|\bon top of that\b|\bwith the exception that\b|\bunlike the original\b|\bother than that\b)\s*/i;
 
@@ -149,8 +155,13 @@ function itemAt(text, index) {
 export function findStartItem(raw, { itemIndex=[], bases=[] }={}) {
   if ( !itemIndex.length ) return null;
   const text = normalize(raw);
-  const lead = text.match(LEAD);
-  const start = lead ? lead[0].length : 0;
+  const leadMatch = text.match(LEAD);
+  let start = leadMatch ? leadMatch[0].length : 0;
+  const copyOf = text.slice(start).match(COPY_OF)?.[0] ?? "";
+  // Only counts as a lead-in when it names a copy ("a copy of"), or follows a real lead-in ("make me a").
+  const copyLead = /\b(?:cop(?:y|ies)|clone|duplicate|dupe|replica|reproduction|recreation|rendition|version|variant|variation|take|edit|remix|spin|twin|double|knock-?off|imitation|facsimile|mockup|reskin)\b/.test(copyOf);
+  if ( leadMatch || copyLead ) start += copyOf.length;
+  const lead = leadMatch || copyLead;
   let hit = itemAt(text.slice(start), itemIndex);
   // "a longsword Flame Tongue", "+1 plate Mithral Armor": a base item named before the magic item.
   let prefix = "";
