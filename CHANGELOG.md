@@ -2,6 +2,15 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.5.0 Weapons with several forms
+
+- **Describe It can make a new weapon with several forms.** For example *“Make a weapon that has two sides. One side is a greataxe and the other side is a maul. Label button 1 ‘Greataxe’ and button 2 ‘Maul’.”*
+  - The first weapon is the base item. Every other weapon gets its own attack button and a **Form** enchantment, so using that button turns the item into that weapon (properties, mastery, damage).
+  - Other ways to say it: *“It can be a longsword, a spear or a greataxe”*, *“half greataxe, half maul”*, *“one end is a spear, the other a mace”*, *“a double-headed weapon: one head is a battleaxe, the other a warhammer”*.
+  - While editing a weapon: *“It can also turn into a maul”*. When starting from an item: *“… and add a maul head”*.
+- **Buttons can be named by their place, several at once.** *“Label button 1 ‘Greataxe’ and button 2 ‘Maul’”*, *“call the first button Cleave and the other button Crush”*, *“label the greataxe side Cleave and the maul side Crush”*. Buttons are counted in the order the item sheet shows them.
+- **Weapon forms now switch the damage dice too.** A maul form rolls 2d6 bludgeoning, a battleaxe form 1d8 slashing (1d10 two-handed). A special damage type such as radiant is kept.
+
 ## v1.4.1 Changelog quotes
 
 - **The changelog uses typographic quotes and apostrophes (“ ” ’).** Some changelog viewers in Foundry showed straight ones as *&quot;* and *&#39;*.
