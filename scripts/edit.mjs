@@ -690,7 +690,18 @@ async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
     data.system.type ??= {};
     data.system.type.baseItem = to.system?.type?.baseItem ?? data.system.type.baseItem;
     if ( to.system?.type?.value ) data.system.type.value = to.system.type.value;
-    data.system.damage = structuredClone(to.system?.damage ?? data.system.damage);
+    // The new weapon's dice; a magic weapon keeps its own damage type (Sun Blade: radiant) and damage bonus.
+    const own = data.system.damage ?? {};
+    const ownTypes = partTypes(own.base ?? {}), fromTypes = partTypes(from?.system?.damage?.base ?? {});
+    const physical = t => ["bludgeoning", "piercing", "slashing"].includes(t);
+    const customType = ownTypes.length && (fromTypes.length ? ownTypes.slice().sort().join() !== fromTypes.slice().sort().join() : !ownTypes.every(physical));
+    data.system.damage = structuredClone(to.system?.damage ?? own);
+    if ( customType && data.system.damage.base ) {
+      data.system.damage.base.types = [...ownTypes];
+      if ( data.system.damage.versatile?.denomination ) data.system.damage.versatile.types = [...ownTypes];
+      changes.push(`it keeps its ${ownTypes.join("/")} damage`);
+    }
+    if ( own.base?.bonus && data.system.damage.base ) data.system.damage.base.bonus = own.base.bonus;
     if ( to.system?.range ) data.system.range = structuredClone(to.system.range);
     if ( to.system?.mastery !== undefined ) data.system.mastery = to.system.mastery;
     const keep = [...(data.system.properties ?? [])].filter(p => !WEAPON_PROPS.has(p) || p === "foc");
@@ -734,7 +745,7 @@ async function swapWeapon(data, e, weapon, log, problems, setHtml, getHtml) {
     if ( !activitiesOf(data).some(([, a]) => a.name && (wordRe.test(a.name) || /./.test(a.name)) && changes.some(c => c.includes(a.name))) && !changes.some(c => c.startsWith("the item's own")) && html !== getHtml() )
       problems.push(`The item has no separate attack for its ${e.from} form, so only its description changed.`);
   }
-  setHtml(html);
+  setHtml(relink(html, to));
   if ( changes.length ) log.push(`${cap(e.from || "Weapon")} → ${e.to}: ${changes.join("; ")}.`);
   else problems.push(`Nothing on the item is a ${e.from || "weapon"}.`);
 }
@@ -792,7 +803,7 @@ async function changeBase(source, toName, { find, names, bonus, hint="", log, pr
     if ( isWeapon(source) ) {
       let html = String(data.system.description?.value ?? "");
       await swapWeapon(data, { from: fromName, to: target.name }, async n => (n === target.name ? target : await find(n)), log, problems, h => { html = h; }, () => html);
-      data.system.description.value = html;
+      data.system.description.value = relink(html, target);
     } else {
       swapArmor(data, target, fromName, log);
     }
@@ -800,6 +811,12 @@ async function changeBase(source, toName, { find, names, bonus, hint="", log, pr
     return data;
   }
   return rebuildOn(source, target, { bonus, hint, log, problems, names });
+}
+
+/** Point "@UUID[…]{Greatsword}" links at the new base item after its name was swapped in. */
+function relink(html, target) {
+  if ( !target?._uuid || !target.name ) return html;
+  return String(html).replace(new RegExp(`@UUID\\[[^\\]]+\\]\\{(${esc(target.name)})\\}`, "gi"), (m, label) => `@UUID[${target._uuid}]{${label}}`);
 }
 
 /** Armor in place: "Dwarven Plate, but make it chain mail". */
@@ -811,7 +828,7 @@ function swapArmor(data, target, fromName, log) {
   const keep = listOf(data.system.properties).filter(p => !SHAPE.has(p));
   data.system.properties = [...new Set([...keep, ...listOf(t.properties).filter(p => SHAPE.has(p))])];
   if ( t.weight ) data.system.weight = structuredClone(t.weight);
-  if ( fromName ) data.system.description.value = swapWord(String(data.system.description.value ?? ""), fromName, target.name);
+  if ( fromName ) data.system.description.value = relink(swapWord(String(data.system.description.value ?? ""), fromName, target.name), target);
   log.push(`Base armor ${fromName || "changed"} → ${target.name}: AC ${t.armor?.value ?? "?"}${t.type?.value ? `, ${t.type.value}` : ""}.`);
 }
 
@@ -915,8 +932,9 @@ function rebuildOn(source, target, { bonus, hint="", log, problems, names }) {
 
   // Description: the magic item's, with "Weapon (Any Sword)" naming the base it is now.
   let html = String(S.system?.description?.value ?? "");
-  html = html.replace(/\b(Weapon|Armou?r)(\s*)\((?:[^()]|\([^()]*\))*?\)/, (m, kind, sp) => `${armorBase ? "Armor" : "Weapon"}${sp}(${target.name})`);
-  if ( sourceBase ) html = swapWord(html, sourceBase, target.name);
+  const baseLink = target._uuid ? `@UUID[${target._uuid}]{${target.name}}` : target.name;
+  html = html.replace(/\b(Weapon|Armou?r)(\s*)\((?:[^()]|\([^()]*\))*?\)/, (m, kind, sp) => `${armorBase ? "Armor" : "Weapon"}${sp}(${baseLink})`);
+  if ( sourceBase ) html = relink(swapWord(html, sourceBase, target.name), target);
   data.system.description = { ...(data.system.description ?? {}), value: html };
 
   // Anything else the enchantment does stays an enchantment on the item, switched on.

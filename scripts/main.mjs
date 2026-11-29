@@ -25,7 +25,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.3.3";
+const MODULE_VERSION = "1.3.4";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -1066,7 +1066,10 @@ class ItemBuilder5e extends ApplicationV2 {
     const entry=[...(this.catalog.weapons??[]),...(this.catalog.armor??[]),...(this.catalog.shields??[])].find(w=>sq(w.name)===n);
     if(!entry)return null;
     const doc=await resolveUuid(entry.uuid);
-    return doc?.toObject?.()??null;
+    const data=doc?.toObject?.()??null;
+    // Where it came from, so links in a description can point at the new base (not saved on the item).
+    if(data)Object.defineProperty(data,"_uuid",{value:doc.uuid,enumerable:false});
+    return data;
   }
 
   /** A base weapon's data by name ("greataxe"), for weapon swaps. */
@@ -1075,7 +1078,10 @@ class ItemBuilder5e extends ApplicationV2 {
     const entry=(this.catalog.weapons??[]).find(w=>normalizeText(w.name).replace(/[ -]/g,"")===n);
     if(!entry)return null;
     const doc=await resolveUuid(entry.uuid);
-    return doc?.toObject?.()??null;
+    const data=doc?.toObject?.()??null;
+    // Where it came from, so links in a description can point at the new base (not saved on the item).
+    if(data)Object.defineProperty(data,"_uuid",{value:doc.uuid,enumerable:false});
+    return data;
   }
 
   _describePanel(){
