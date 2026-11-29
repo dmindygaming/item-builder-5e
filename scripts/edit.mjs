@@ -254,8 +254,12 @@ function readClause(c, raw, { weapons, armor=[], damageTypes }) {
   let m;
 
   // --- Button labels: "label the buttons by what they do", "rename Button 2 to Greataxe Strike" ---
-  const act = readActivityEdit(c, raw);
-  if ( act ) return [act];
+  const act = readActivityEdits(c, raw);
+  if ( act.length ) return act;
+
+  // --- Another weapon form: "add a maul form", "give it a maul head" ---
+  const form = readFormClause(c, weapons);
+  if ( form ) return [form];
 
   // --- Name ---
   if ( (m = c.match(RENAME)) ) {
@@ -449,10 +453,49 @@ const LABELS = [
 const ITEM_REF = /^(?:it|this|that|the (?:new )?(?:item|weapon|armou?r|thing|copy|new one)|the rod|the staff|the wand|the ring|the cloak)$/i;
 const ACT_RENAME = [
   /^(?:re-?name|re-?label|re-?title|label|call|name|title)\s+(?:the\s+)?(.+?)(?:'s)?(?:\s+(?:name|label|title))?\s+(?:to|as|into)\s+["“'‘]?(.+?)["”'’]?$/i,
-  /^(?:call|name|label|title)\s+(?:the\s+)?((?:button|option|mode|power|form|setting)\s*#?\s*\w+(?:\s+(?:attack|activity|action|button|option))?|.+?\s+(?:button|attack|activity|action|option))\s+["“'‘]?(.+?)["”'’]?$/i,
+  /^(?:call|name|label|title)\s+(?:the\s+)?((?:button|option|mode|power|form|setting|side|head|end|half|face|blade)\s*#?\s*\w+(?:\s+(?:attack|activity|action|button|option))?|.+?\s+(?:button|attack|activity|action|option|side|head|end|half|face|form|mode))\s+(?:as\s+|to\s+)?["“'‘]?(.+?)["”'’]?$/i,
   /^(?:the\s+)?(.+?)\s+(?:should|must|will|is to)?\s*(?:be\s+)?(?:called|named|labell?ed|titled|renamed(?:\s+to)?)\s+["“'‘]?(.+?)["”'’]?$/i,
   /^(?:the\s+)?(.+?)\s*(?:->|→|=>|:)\s*["“'‘]?(.+?)["”'’]?$/i
 ];
+
+// "Label button 1 "Greataxe" and button 2 "Maul"": one verb, several buttons.
+const MULTI_VERB = /^((?:please\s+)?(?:re-?name|re-?label|label|call|name|title))\s+(.+)$/i;
+const MULTI_SPLIT = /\s*(?:,\s*(?:and\s+|&\s+)?|;\s*|\s+and\s+|\s+&\s+)(?=(?:the\s+|its\s+)?(?:[\w-]+\s+){0,2}(?:button|option|mode|power|form|setting|side|head|end|half|face|blade|attack)\b|(?:the\s+)?(?:first|second|third|fourth|fifth|sixth|other|last)\b)/i;
+
+/** Split on MULTI_SPLIT, but never inside a quoted name ("Hack and Slash"). */
+function splitOutsideQuotes(text) {
+  const t = String(text), out = [];
+  const re = new RegExp(MULTI_SPLIT.source, "gi");
+  let last = 0, m;
+  while ( (m = re.exec(t)) ) {
+    if ( !m[0].length ) { re.lastIndex++; continue; }
+    const before = t.slice(0, m.index);
+    const open = (before.match(/["“”]/g) ?? []).length % 2;
+    if ( open ) continue;
+    out.push(t.slice(last, m.index));
+    last = m.index + m[0].length;
+  }
+  out.push(t.slice(last));
+  return out;
+}
+
+/**
+ * Every button rename or labelling request in a clause: "label button 1 "Greataxe" and button 2 "Maul"".
+ * @returns {object[]}  Empty when the clause isn't about buttons.
+ */
+export function readActivityEdits(c, raw=c) {
+  const m = String(c).match(MULTI_VERB), mr = String(raw).match(MULTI_VERB);
+  if ( m ) {
+    const parts = splitOutsideQuotes(m[2]), rawParts = splitOutsideQuotes(mr?.[2] ?? m[2]);
+    if ( parts.length > 1 ) {
+      const verb = m[1].replace(/^please\s+/i, "");
+      const got = parts.map((p, i) => readActivityEdit(`${verb} ${p}`, `${verb} ${rawParts.length === parts.length ? rawParts[i] : p}`));
+      if ( got.every(Boolean) ) return got;
+    }
+  }
+  const one = readActivityEdit(c, raw);
+  return one ? [one] : [];
+}
 
 /** "label the buttons by what they do" or "rename Button 2 to Greataxe Strike". */
 export function readActivityEdit(c, raw=c) {
@@ -463,7 +506,7 @@ export function readActivityEdit(c, raw=c) {
     const to = (mr?.[2] ?? m[2]).replace(/[.!]+$/, "").trim();
     if ( !from || !to || ITEM_REF.test(from) ) continue;
     // Only things that name a button or action: "Button 2", "the spear attack", "Drain Life button"; arrow/colon forms need a button word.
-    const actWord = new RegExp(`\\b${ACT_NOUN}\\b|\\battack\\b|\\bsave\\b|^(?:button|option|mode)\\s*#?\\s*\\w+$`, "i");
+    const actWord = new RegExp(`\\b${ACT_NOUN}\\b|\\battack\\b|\\bsave\\b|\\b(?:side|head|end|half|face)\\b|^(?:button|option|mode)\\s*#?\\s*\\w+$`, "i");
     // A button word is needed ("rename the sword to …" renames the item); "relabel X to Y" is always a button.
     if ( !actWord.test(from) && !/^re-?label\b/i.test(c) ) continue;
     if ( /^(?:the\s+)?(?:name|item name)$/i.test(from) ) continue;
@@ -555,13 +598,17 @@ function weaponNamesIn(text, names) {
 }
 
 /** "rename Button 2 to Greataxe Strike": the actions it names get the new name. */
-function renameActivity(data, e, log, problems) {
+function renameActivity(data, e, log, problems, names=[]) {
   const from = normalize(e.from).replace(/^the\s+/, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-  const bare = from.replace(/\s+(?:button|attack|activity|action|option)$/, "");
-  const acts = activitiesOf(data).filter(([, a]) => {
+  const bare = from.replace(/\s+(?:button|attack|activity|action|option|side|head|end|half|face|form|mode|blade)$/, "");
+  let acts = activitiesOf(data).filter(([, a]) => {
     const n = normalize(a.name ?? "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ");
     return n === from || n === bare || new RegExp(`(?:^|\\s)${esc(bare)}(?:\\s|$)`).test(n) || (!n.trim() && a.type === "attack" && /^(?:the\s+)?(?:attack|weapon attack|base attack|normal attack|plain attack)$/.test(from));
   });
+  // "Button 2", "the second button", "side 1": by position, when no button is called that.
+  if ( !acts.length ) acts = activityAt(data, from);
+  // "the greataxe side", "the maul head": the attacks of that weapon form.
+  if ( !acts.length ) acts = formAttacks(data, bare, names);
   if ( !acts.length ) { problems.push(`No button called "${e.from}" was found to rename.`); return; }
   const done = [];
   for ( const [, a] of acts ) {
@@ -572,6 +619,135 @@ function renameActivity(data, e, log, problems) {
     done.push(`"${old || "Attack"}" → "${a.name}"`);
   }
   log.push(`Renamed ${done.join(", ")}.`);
+}
+
+const ORDINAL = { one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5, six: 6, sixth: 6,
+  seven: 7, seventh: 7, eight: 8, eighth: 8, nine: 9, ninth: 9, ten: 10, tenth: 10, other: -1, last: -1, final: -1 };
+const POS_WORD = "(?:button|option|mode|power|setting|activity|action|attack|form|side|head|end|half|face|blade)";
+const FORM_FLAG = "item-builder-5e";
+
+/** An item's activities in the order its sheet shows them. */
+function sortedActivities(data) {
+  return activitiesOf(data).map((x, i) => [x, i]).sort((p, q) => (Number(p[0][1].sort) || 0) - (Number(q[0][1].sort) || 0) || p[1] - q[1]).map(p => p[0]);
+}
+
+/** "button 2", "the second button", "side 1", "the other side": the activity at that place. */
+function activityAt(data, from) {
+  const f = from.replace(/^the\s+/, "");
+  const m = f.match(new RegExp(`^${POS_WORD}\\s*#?\\s*(\\d+|[a-z]+)$`)) ?? f.match(new RegExp(`^([a-z]+)\\s+${POS_WORD}$`));
+  if ( !m ) return [];
+  const n = /^\d+$/.test(m[1]) ? Number(m[1]) : ORDINAL[m[1]];
+  if ( !n ) return [];
+  // Sides, heads and forms count the weapon's attacks; buttons count everything.
+  const attacksOnly = /^(?:attack|form|side|head|end|half|face|blade)\b|\b(?:attack|form|side|head|end|half|face|blade)$/.test(f);
+  const list = sortedActivities(data).filter(([, a]) => !attacksOnly || a.type === "attack");
+  const hit = n === -1 ? list.at(-1) : list[n - 1];
+  return hit ? [hit] : [];
+}
+
+/** "the maul side": the attacks of the item's Maul form (or its own weapon's attacks). */
+function formAttacks(data, word, names) {
+  const w = names.find(n => normalize(n) === word || normalize(n).replace(/[ -]/g, "") === word.replace(/[ -]/g, ""));
+  if ( !w ) return [];
+  const map = data.flags?.[FORM_FLAG]?.formWeapons ?? {};
+  const sq = s => normalize(s).replace(/[^a-z0-9]+/g, "");
+  const own = sq(data.system?.type?.baseItem ?? "") === sq(w);
+  return activitiesOf(data).filter(([id, a]) => a.type === "attack" && (map[id] ? sq(map[id]) === sq(w) : own));
+}
+
+/* -------------------------------------------- */
+/*  Weapon forms ("one side is a greataxe …")    */
+/* -------------------------------------------- */
+
+// Words that say the item has more than one weapon shape.
+const FORM_CUE = /\b(?:sides?|heads?|ends?|halves|half|forms?|modes?|shapes?|blades?|faces?|configurations?|transforms?|transforming|turns? into|turning into|becomes?|becoming|shifts?|shifting|switch(?:es)?|switching|changes? into|changing into|morphs?|morphing|reshapes?|can (?:also )?be|either|other|another|alternat\w*|both|double[- ](?:sided|headed|ended|bladed))\b/;
+// …and the stronger ones that say so with only one weapon named ("it can also turn into a maul").
+const FORM_STRONG = /\b(?:other (?:side|head|end|half|face|blade|form|mode)|another (?:side|head|end|half|face|blade|form|mode|shape)|second (?:side|head|end|half|face|blade|form|mode)|(?:transforms?|transforming|turns?|turning|shifts?|shifting|changes?|changing|morphs?|morphing|switch(?:es)?|switching) (?:in)?to|can (?:also )?become|can also be)\b/;
+// "a weapon with two sides": says so, but names no weapon.
+const FORM_INTRO = /\b(?:two|three|four|five|six|2|3|4|5|6|multiple|several|different|many)\s+(?:different\s+)?(?:sides|heads|ends|forms|modes|shapes|blades|faces|halves|configurations|weapons)\b|\bdouble[- ](?:sided|headed|ended|bladed)\b|\b(?:shape|form)[- ]?(?:shifting|changing)\b/;
+
+/**
+ * The weapon forms a description asks for: "One side is a greataxe and the other side is a maul."
+ * @param {string[]} sentences          The description's sentences.
+ * @param {string[]} weapons            Base weapon names (lower case).
+ * @param {object} [options]
+ * @param {string|null} [options.current]  The base weapon of the item being edited (null for a new item).
+ * @returns {{weapons: string[], used: number[], intro: number[]}|null}  Weapons in order and the sentences that said so.
+ */
+export function readFormsText(sentences, weapons=[], { current=null }={}) {
+  const found = [], used = [], intro = [];
+  const sq = s => normalize(s).replace(/[^a-z0-9]+/g, "");
+  sentences.forEach((s, i) => {
+    const n = normalize(s);
+    const ws = weaponNamesIn(n, weapons);
+    if ( !ws.length ) { if ( FORM_INTRO.test(n) ) intro.push(i); return; }
+    if ( !FORM_CUE.test(n) && !FORM_INTRO.test(n) ) return;
+    // One weapon is only a form when it is clearly another shape ("it can also turn into a maul").
+    if ( ws.length === 1 && !FORM_STRONG.test(n) && !FORM_INTRO.test(n) && !/\b(?:one|first) (?:side|head|end|half|face|blade|form|mode)\b/.test(n) ) return;
+    used.push(i);
+    for ( const w of ws ) if ( !found.includes(w) ) found.push(w);
+  });
+  const others = current === null ? found.slice(1) : found.filter(w => sq(w) !== sq(current));
+  if ( !others.length ) return null;
+  return { weapons: found, used, intro };
+}
+
+/** "add a maul form", "give it a maul head", "another side that is a maul": one more weapon form. */
+export function readFormClause(c, weapons=[]) {
+  const n = normalize(c);
+  const SHAPE = "(?:form|side|head|end|half|face|blade|mode|shape)";
+  const m = n.match(new RegExp(`^(?:add|give(?: it)?|include|put on)\\s+(?:a|an|another|one more|a second|a third)\\s+(?:new\\s+)?(.+?)\\s+${SHAPE}$`))
+    ?? n.match(new RegExp(`^(?:add|give(?: it)?)?\\s*(?:a|an)?\\s*(?:another|a second|a third|one more|the other)\\s+${SHAPE}\\s+(?:that is|that's|which is|is|as|shaped like)\\s+(?:a|an)\\s+(.+)$`));
+  if ( !m ) return null;
+  const w = weaponNamesIn(m[1], weapons);
+  if ( w.length !== 1 ) return null;
+  return { kind: "form", weapon: w[0], label: `Weapon form: ${titleWords(w[0])}` };
+}
+
+/**
+ * Give an item another weapon form: its own attack button, which switches the item into that weapon
+ * (properties, mastery, damage) when used. Item Builder's weapon forms do the switching.
+ */
+async function addForm(data, e, weapon, log, problems) {
+  const w = await weapon(e.weapon);
+  if ( !w?.system ) { problems.push(`There is no base weapon called "${e.weapon}" to add as a form.`); return; }
+  const sq = s => normalize(s).replace(/[^a-z0-9]+/g, "");
+  const name = w.name ?? titleWords(e.weapon);
+  const own = data.system?.type?.baseItem ?? "";
+  if ( sq(own) && (sq(own) === sq(w.system?.type?.baseItem ?? "") || sq(own) === sq(name)) ) { log.push(`${name} is already the item's own weapon.`); return; }
+  data.flags ??= {};
+  data.flags[FORM_FLAG] ??= {};
+  const map = data.flags[FORM_FLAG].formWeapons ??= {};
+  if ( Object.values(map).some(v => sq(v) === sq(name)) ) { log.push(`The item already has a ${name} form.`); return; }
+  data.system.activities ??= {};
+  const list = sortedActivities(data);
+  // A copy of the item's own attack, so it keeps the item's attack settings (ability, bonuses, …).
+  const template = list.find(([id, a]) => a.type === "attack" && !map[id] && a.damage?.includeBase !== false)?.[1]
+    ?? list.find(([id, a]) => a.type === "attack" && !map[id])?.[1];
+  const ranged = /R$/.test(w.system?.type?.value ?? "");
+  const id = randomId();
+  const act = template ? structuredClone(template) : {
+    type: "attack", activation: { type: "action", value: 1 }, consumption: { targets: [] },
+    attack: { ability: "", bonus: "", critical: { threshold: null }, flat: false, type: { value: ranged ? "ranged" : "melee", classification: "weapon" } },
+    damage: { critical: { bonus: "" }, includeBase: true, parts: [] }
+  };
+  act._id = id;
+  act.name = name;
+  act.sort = Math.max(0, ...list.map(([, a]) => Number(a.sort) || 0)) + 100000;
+  act.damage ??= { parts: [] };
+  act.damage.includeBase = true;
+  act.attack ??= {};
+  act.attack.type = { ...(act.attack.type ?? {}), value: ranged ? "ranged" : "melee", classification: "weapon" };
+  if ( Array.isArray(data.system.activities) ) data.system.activities.push(act);
+  else data.system.activities[id] = act;
+  map[id] = name;
+  log.push(`Added a ${name} form with its own attack button; using it turns the item into a ${name}.`);
+}
+
+function randomId() {
+  if ( globalThis.foundry?.utils?.randomID ) return foundry.utils.randomID();
+  const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  return Array.from({ length: 16 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
 }
 
 /**
@@ -675,6 +851,8 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
     data.system ??= {};
     data.system.description ??= { value: "", chat: "" };
   }
+  // New weapon forms next, so buttons can be labelled by their place ("button 2").
+  for ( const e of edits.filter(e => e.kind === "form") ) await addForm(data, e, weapon, log, problems);
   let html = String(data.system.description.value ?? "");
   const acts = () => activitiesOf(data);
 
@@ -682,7 +860,8 @@ export async function applyEdits(source, edits, { weapon=async () => null, base=
     switch ( e.kind ) {
       case "base": break;
       case "labels": break;
-      case "actName": renameActivity(data, e, log, problems); break;
+      case "actName": renameActivity(data, e, log, problems, names); break;
+      case "form": break;
 
       case "name": data.name = e.value; log.push(`Named "${e.value}".`); break;
 

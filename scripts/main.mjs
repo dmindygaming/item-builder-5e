@@ -15,7 +15,7 @@ import { CLASS_CHOICES, REQUIREMENT_KINDS, REQUIREMENT_PENALTIES, registerRequir
 import { REACTION_EFFECTS, REACTION_TRIGGERS, reactionSummary, syncReactions } from "./reactions.mjs";
 import { ACTIVE_TRIGGERS, CLASS_ABILITY_SUGGESTIONS, RECHARGE_TARGETS, RECHARGE_TRIGGERS, rechargeSummary, registerRechargeHooks, syncRecharges } from "./recharge.mjs";
 import { parseDescription } from "./parse.mjs";
-import { applyEdits, findStartItem, parseEdits, readActivityEdit, ruleCandidates, splitClauses, normalize as normalizeText } from "./edit.mjs";
+import { applyEdits, findStartItem, parseEdits, readActivityEdits, readFormsText, ruleCandidates, splitClauses, normalize as normalizeText } from "./edit.mjs";
 import { planForms, registerFormHooks, syncForms } from "./forms.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
 import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
@@ -25,7 +25,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.4.1";
+const MODULE_VERSION = "1.5.0";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -1044,17 +1044,51 @@ class ItemBuilder5e extends ApplicationV2 {
    * (no item named). The rest of the text is read as usual.
    */
   _readButtonRequest(text){
-    const edits=[],rest=[];
-    for(const sentence of String(text).split(/(?<=[.!?])\s+|\n+/).filter(s=>s.trim())){
-      const found=splitClauses(normalizeText(sentence)).map(c=>readActivityEdit(c,c)).filter(Boolean);
+    const edits=[],rest=[],formFindings=[];
+    const sentences=String(text).split(/(?<=[.!?])\s+|\n+/).filter(s=>s.trim());
+    const plain=[];
+    for(const sentence of sentences){
+      const found=splitClauses(normalizeText(sentence)).flatMap(c=>readActivityEdits(c,c));
       if(found.length)edits.push(...found.map(e=>({...e,clause:sentence.trim()})));
-      else rest.push(sentence);
+      else plain.push(sentence);
     }
-    if(!edits.length)return null;
+    // "One side is a greataxe and the other side is a maul": weapon forms.
+    const weaponList=(this.catalog.weapons??[]).filter(w=>w.name&&!/[,+(]/.test(w.name));
+    const editing=this.editItem?.type==="weapon";
+    const forms=(this.editItem&&!editing)?null:readFormsText(plain,weaponList.map(w=>normalizeText(w.name)),{current:editing?String(this.editItem.system?.type?.baseItem??""):null});
+    if(forms){
+      const entry=n=>weaponList.find(w=>normalizeText(w.name)===n);
+      const sentenceOf=n=>plain[forms.used.find(i=>normalizeText(plain[i]).includes(n))??forms.used[0]]?.trim()??"";
+      let list=forms.weapons;
+      if(!editing){
+        const first=entry(list[0]);
+        formFindings.push({basics:{category:"weapon",baseUuid:first.uuid},label:`Base item: ${first.name} (the first form)`,sentence:sentenceOf(list[0]),tier:1});
+        list=list.slice(1);
+      }else{
+        const sq=x=>normalizeText(x).replace(/[^a-z0-9]+/g,"");
+        list=list.filter(n=>sq(n)!==sq(this.editItem.system?.type?.baseItem??""));
+      }
+      for(const n of list){
+        const w=entry(n);
+        formFindings.push({edit:{kind:"form",weapon:w.name,label:`Weapon form: ${w.name}`},current:true,label:`Weapon form: ${w.name} (its own attack button; the item becomes a ${w.name} while using it)`,sentence:sentenceOf(n),tier:1});
+      }
+    }
+    const skip=new Set(forms?[...forms.used,...forms.intro]:[]);
+    plain.forEach((s,i)=>{if(!skip.has(i))rest.push(s);});
+    if(!edits.length&&!formFindings.length)return null;
     const r=rest.length?parseDescription(rest.join(" "),this._describeContext()):{findings:[],leftovers:[]};
-    const b=this.builderData, current=!!(this.editItem||b.baseUuid);
+    // A base item set by the forms wins over one the other sentences happen to name.
+    if(formFindings.length&&!editing){
+      const kindKeys=["category","baseUuid","armorType","weaponType"];
+      r.findings=r.findings.map(f=>{
+        if(!f.basics||!kindKeys.some(k=>k in f.basics))return f;
+        const basics=Object.fromEntries(Object.entries(f.basics).filter(([k])=>!kindKeys.includes(k)));
+        return Object.keys(basics).length?{...f,basics}:null;
+      }).filter(Boolean);
+    }
+    const b=this.builderData, current=!!(this.editItem||b.baseUuid||formFindings.length);
     if(!current)return {findings:r.findings,leftovers:[...r.leftovers,...edits.map(e=>({text:`${e.clause} (there is no item with buttons yet: pick a base item, or start from one: “Make a copy of the Rod of Lordly Might and label the buttons”)`,notUnderstood:true}))]};
-    return {findings:[...edits.map(e=>({edit:e,current:true,label:e.label,sentence:e.clause,tier:1})),...r.findings],leftovers:r.leftovers};
+    return {findings:[...formFindings,...edits.map(e=>({edit:e,current:true,label:e.label,sentence:e.clause,tier:1})),...r.findings],leftovers:r.leftovers};
   }
 
   /** Base weapon names and data, for weapon forms. */
@@ -1154,7 +1188,11 @@ class ItemBuilder5e extends ApplicationV2 {
     }
     // Button labels for the item being built or edited: made when it's saved.
     const buttonEdits=picked.filter(f=>f.edit&&f.current).map(f=>foundry.utils.deepClone(f.edit));
-    if(buttonEdits.length){b.activityEdits=[...(b.activityEdits??[]),...buttonEdits];basics+=buttonEdits.length;ui.notifications.info("Item Builder will label the item's buttons when you save it.");}
+    if(buttonEdits.length){
+      b.activityEdits=[...(b.activityEdits??[]),...buttonEdits];basics+=buttonEdits.length;
+      const hasForms=buttonEdits.some(e=>e.kind==="form"), hasLabels=buttonEdits.some(e=>e.kind!=="form");
+      ui.notifications.info(`Item Builder will ${[hasForms&&"add the weapon forms",hasLabels&&"label the item's buttons"].filter(Boolean).join(" and ")} when you save it.`);
+    }
     for(const f of picked.filter(f=>f.basics)){
       const x=f.basics; basics++;
       if(x.name)b.name=x.name;
@@ -1700,7 +1738,7 @@ class ItemBuilder5e extends ApplicationV2 {
     }
 
     // "Label the buttons" / "rename Button 2 to …" asked for in Describe It.
-    if(b.activityEdits?.length&&data.system?.activities){
+    if(b.activityEdits?.length&&data.system&&(data.system.activities||b.activityEdits.some(e=>e.kind==="form"))){
       try{
         const r=await applyEdits(data,b.activityEdits,this._editHelpers());
         data=r.data;
@@ -1765,6 +1803,7 @@ class ItemBuilder5e extends ApplicationV2 {
     let nativeBg={ids:{},removed:[]};
     if(data.type==="background")nativeBg=applyBackgroundAdvancement(data,b.background,Object.keys(cfg("abilities",{})),()=>foundry.utils.randomID());
     data.flags[MODULE_ID]={
+      ...(data.flags?.[MODULE_ID]?.formWeapons?{formWeapons:data.flags[MODULE_ID].formWeapons}:{}),
       schemaVersion:13,spellGrants:data.flags?.[MODULE_ID]?.spellGrants??"",nativeAsiIds:nativeAsi.ids,nativeStyleIds:nativeStyles.ids,nativeFeatIds:nativeFeats.ids,nativeBackgroundIds:nativeBg.ids,...(b.category==="background"?{background:backgroundSettings(b.background)}:{}),...(featChoices?{featChoices}:{}),nativePatches:data.flags?.[MODULE_ID]?.nativePatches??"",reactions:data.flags?.[MODULE_ID]?.reactions??"",recharges:data.flags?.[MODULE_ID]?.recharges??"",progressionNotes:b.progressionNotes||"",baseRarity:b.rarity||"",currentTier:b.currentTier,tiers:foundry.utils.deepClone(b.tiers),
       components:foundry.utils.deepClone(b.components),
       rules:b.components.filter(c=>c.type==="conditional").map(c=>this._rule(c)),

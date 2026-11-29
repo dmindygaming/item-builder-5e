@@ -70,13 +70,16 @@ export function detectForms(data, weaponNames=[]) {
   const isOwn = n => norm(n).replace(/ /g, "") === own;
   const blocks = blocksOf(data.system?.description?.value).filter(b => b.heading);
   const attacks = activitiesOf(data).filter(([, a]) => a?.type === "attack");
+  // Forms Item Builder added ("one side is a greataxe, the other a maul"): their attacks are recorded.
+  const added = data.flags?.[MODULE_ID]?.formWeapons ?? {};
   for ( const [id, a] of attacks ) {
     const name = norm(a.name ?? "");
     let weapon = null, heading = "", alternatives = [];
+    if ( added[id] ) weapon = names.find(n => norm(n).replace(/ /g, "") === norm(added[id]).replace(/ /g, "")) ?? added[id];
     // The paragraph the attack is named after; the longest heading wins ("Button 12" over "Button 1").
     const block = name ? blocks.filter(b => new RegExp(`(?:^|\\s)${reEsc(norm(b.heading))}(?:\\s|$)`).test(name))
       .sort((x, y) => y.heading.length - x.heading.length)[0] : null;
-    if ( block ) {
+    if ( !weapon && block ) {
       const named = weaponsIn(block.text, names);
       if ( named.length ) { weapon = named[0]; heading = block.heading; alternatives = named.slice(1).filter(n => !isOwn(n)); }
     }
@@ -114,6 +117,27 @@ export function formChanges(itemSystem={}, weaponSystem={}) {
   if ( mastery && mastery !== (itemSystem.mastery ?? "") ) {
     changes.push({ key: "system.mastery", type: "override", value: mastery });
     summary.push(`${cap(mastery)} mastery`);
+  }
+  // The form's damage dice (and type, unless the item deals a special type such as radiant).
+  const wd = weaponSystem.damage?.base ?? {}, idmg = itemSystem.damage?.base ?? {};
+  if ( wd.number && wd.denomination ) {
+    if ( Number(wd.number) !== Number(idmg.number) ) changes.push({ key: "system.damage.base.number", type: "override", value: String(wd.number) });
+    if ( Number(wd.denomination) !== Number(idmg.denomination) ) changes.push({ key: "system.damage.base.denomination", type: "override", value: String(wd.denomination) });
+    const physical = new Set(["bludgeoning", "piercing", "slashing"]);
+    const have = listOf(idmg.types), wantTypes = listOf(wd.types);
+    let shown = have;
+    if ( wantTypes.length && have.every(t => physical.has(t)) ) {
+      for ( const t of wantTypes.filter(t => !have.includes(t)) ) changes.push({ key: "system.damage.base.types", type: "add", value: t });
+      for ( const t of have.filter(t => !wantTypes.includes(t)) ) changes.push({ key: "system.damage.base.types", type: "add", value: `-${t}` });
+      shown = wantTypes;
+    }
+    summary.push(`${wd.number}d${wd.denomination}${shown.length ? ` ${shown.join("/")}` : ""}`);
+  }
+  // Versatile damage, when both say what it is.
+  const wv = weaponSystem.damage?.versatile ?? {}, iv = itemSystem.damage?.versatile ?? {};
+  if ( want.has("ver") && wv.denomination && Number(wv.denomination) !== Number(iv.denomination) ) {
+    changes.push({ key: "system.damage.versatile.denomination", type: "override", value: String(wv.denomination) });
+    if ( wv.number ) changes.push({ key: "system.damage.versatile.number", type: "override", value: String(wv.number) });
   }
   const base = weaponSystem.type?.baseItem ?? "";
   if ( base && base !== (itemSystem.type?.baseItem ?? "") ) changes.push({ key: "system.type.baseItem", type: "override", value: base });
