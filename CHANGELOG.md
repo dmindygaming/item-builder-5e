@@ -2,6 +2,14 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.4.0 Describe It labels the buttons
+
+- **Describe It can name an item's buttons after what they do.** For example *"Make a copy of the Rod of Lordly Might and label the buttons with what they do"*, or just *"Label the buttons"* while editing an item or with a base item chosen.
+  - Generic buttons (*Button 2 Attack*, *Attack*, *Option 1 Save*, unnamed attacks) get names like *Button 2: Greataxe Attack*, *Button 2: Battleaxe Attack (Two-Handed)*, *Button 1: Longsword/Shortsword Attack (Fire)*, *Mace Attack*, *Option 1: Dex Save vs Fire Damage*, *Option 2: Wis Save vs Frightened* and *Option 3: Healing*.
+  - Names come from the item's description paragraphs, the weapon each form becomes, the damage, saves and conditions. Buttons with a real name (*Drain Life*) are left alone. Labels are made after every other change.
+  - Many ways to say it: *label / name / rename / relabel* the *buttons / actions / attacks / options*, *give the buttons descriptive names*, *the buttons should say what they do*.
+- **Rename one button:** *"rename Button 2 to Cleaver"*, *"call button 3 Impaling Spear"*, *"the Drain Life button should be called Soul Siphon"*. Two attacks on one button are both renamed and told apart (*Cleaver*, *Cleaver (Versatile)*).
+
 ## v1.3.4 Magic weapons keep their own damage type on a new base
 
 - **Changing a magic weapon's base no longer replaces its own damage type.** *"Make a copy of the Sun Blade, but make it a greatsword"* now gives 2d6 radiant, not 2d6 slashing.
