@@ -186,6 +186,22 @@ function skillsIn(phrase, T) {
   }
   return found.sort((a, b) => a[0] - b[0]).map(([, k]) => k);
 }
+/** Single tools named in a phrase ("thieves' tools", "a disguise kit"), in order: [{ id, label }]. */
+function toolsIn(phrase, tools=[]) {
+  const flat = t => String(t).toLowerCase().replace(/['’`]/g, "");
+  let rest = flat(phrase);
+  const found = [];
+  const list = tools.filter(t => !String(t.key).endsWith(":*"))
+    .map(t => ({ id: String(t.key).split(":").pop(), label: t.label, l: flat(t.label) }))
+    .sort((a, b) => b.l.length - a.l.length);
+  for ( const t of list ) {
+    if ( found.some(f => f.id === t.id) ) continue;
+    const re = new RegExp(`(?<![a-z])${reEsc(t.l)}(?![a-z])`);
+    const at = rest.search(re);
+    if ( at >= 0 ) { found.push({ ...t, at }); rest = rest.replace(re, m => " ".repeat(m.length)); }
+  }
+  return found.sort((a, b) => a.at - b.at).map(({ id, label }) => ({ id, label }));
+}
 /** "sleight of hand" -> "Sleight of Hand". */
 const titled = t => String(t).replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\b(Of|And|The|In)\b/g, w => w.toLowerCase()).replace(/^./, c => c.toUpperCase());
 function creaturesIn(phrase, T) {
@@ -859,6 +875,10 @@ export function parseDescription(text, ctx={}) {
       for ( const k of skillsIn(clause.split(/[.;]/)[0], T) ) {
         const label = T.skills.find(([key]) => key === k)[1];
         add(`${expert ? "Expertise" : "Proficiency"}: ${titled(label)}`, { type: "skill", name: `${titled(label)} ${expert ? "Expertise" : "Training"}`, skill: k, proficiency: expert ? "2" : "1" });
+      }
+      // Tools: "proficiency with thieves' tools", "expertise with the disguise kit" (backgrounds have their own).
+      if ( category !== "background" ) for ( const t of toolsIn(clause.split(/[.;]/)[0], ctx.tools) ) {
+        add(`${expert ? "Expertise" : "Proficiency"}: ${t.label}`, { type: "tool", name: `${t.label} ${expert ? "Expertise" : "Training"}`, tool: t.id, toolLabel: t.label, proficiency: expert ? "2" : "1" });
       }
     }
 

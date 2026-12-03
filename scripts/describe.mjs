@@ -260,6 +260,8 @@ export function componentLine(c, { spellName, names={} }={}) {
       const sk = loc(cfg("skills", {})[c.skill], c.skill);
       return `${String(c.proficiency) === "2" ? "Expertise" : "Proficiency"} in ${sk}${c.ability ? ` (using ${abilityName(c.ability)})` : ""}`;
     }
+    case "tool":
+      return `${String(c.proficiency) === "2" ? "Expertise" : "Proficiency"} with ${c.toolLabel || c.tool}${c.ability ? ` (using ${abilityName(c.ability)})` : ""}`;
     case "halfAsi": {
       if ( c.selectionMode === "fixed" ) return `+1 to your ${abilityName(c.ability)} score (maximum 20)`;
       const allowed = (c.allowedAbilities?.length ? c.allowedAbilities : Object.keys(cfg("abilities", {}))).map(abilityName);

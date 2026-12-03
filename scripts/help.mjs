@@ -73,7 +73,7 @@ export const HELP_SECTIONS = [
       ${where("Builder → <b>Components</b> tab → buttons at the top")}
       <p>Components are the item's mechanics. The add buttons are grouped into three rows:</p>
       <ul>
-        <li><b>Character Traits</b> — <a data-jump="movement">Movement</a>, <a data-jump="senses">Senses</a>, <a data-jump="ability">Ability Score</a>, <a data-jump="skill">Skill</a>, <a data-jump="fightingstyle">Fighting Style</a>, <a data-jump="grantfeat">Feat</a>, <a data-jump="initiative">Initiative</a>, and <a data-jump="halfasi">2024 Half-ASI</a> (feats only).</li>
+        <li><b>Character Traits</b> — <a data-jump="movement">Movement</a>, <a data-jump="senses">Senses</a>, <a data-jump="ability">Ability Score</a>, <a data-jump="skill">Skill</a>, <a data-jump="tool">Tool</a>, <a data-jump="fightingstyle">Fighting Style</a>, <a data-jump="grantfeat">Feat</a>, <a data-jump="initiative">Initiative</a>, and <a data-jump="halfasi">2024 Half-ASI</a> (feats only).</li>
         <li><b>Actions</b> — <a data-jump="spell">Spell</a>, <a data-jump="reaction">Reaction</a>, <a data-jump="recharge">Recharge</a>, <a data-jump="light">Light</a>, <a data-jump="rulestext">Rules Text</a>.</li>
         <li><b>Restrictions</b> — <a data-jump="requirement">Use Requirement</a>.</li>
         <li><b>Rule Effects</b> — <a data-jump="offensive">Offensive</a>, <a data-jump="defensive">Defensive</a>, <a data-jump="healing">Healing / Recovery</a>, <a data-jump="utility">Utility / Control</a>.</li>
@@ -85,6 +85,7 @@ export const HELP_SECTIONS = [
     id: "describe", title: "Describe It", icon: "fa-feather-pointed", parent: "components",
     body: `${where("Builder → <b>Components</b> tab → <b>Describe It</b> (above the add buttons)")}
       <p>Write or paste the item the way a rulebook would, then click <b>Read Description</b>. Item Builder lists what it recognized; untick anything you don't want and click <b>Add Selected</b>. Nothing changes until you do, and the new components are normal cards you can adjust before saving. It works offline: nothing is sent anywhere.</p>
+      <p>The text stays in the box until the item is created or updated. If something was missed because of a typo or the wording, fix the text and click <b>Read Description</b> again: <b>Add Selected</b> then replaces what the previous reading added (its components, button labels and description text) rather than adding them twice. Anything you added by hand is kept.</p>
       <h4>Tiers</h4>
       <p>Start a line with a tier name or number, such as <i>“Awakened:”</i> or <i>“Tier 2 –”</i>, and everything after it begins at that tier. A sentence can also say <i>“at the Exalted tier, …”</i>. Missing tiers are added for you.</p>
       <h4>What it understands</h4>
@@ -166,6 +167,12 @@ export const HELP_SECTIONS = [
     id: "skill", title: "Skill", icon: "fa-graduation-cap", parent: "components",
     body: `${where("Components → Character Traits → <b>Skill</b>")}
       <p>Proficiency or Expertise in a skill, optionally using a different ability.</p>`
+  },
+  {
+    id: "tool", title: "Tool", icon: "fa-screwdriver-wrench", parent: "components",
+    body: `${where("Components → Character Traits → <b>Tool</b>")}
+      <p>Proficiency or Expertise with a tool (Thieves' Tools, Smith's Tools, a Lute, a Disguise Kit …), optionally using a different ability. The character's tool checks then use D&amp;D5e's own proficiency. A better training the character already has is kept.</p>
+      <p>Describe It reads it too: <i>“You have proficiency with thieves' tools”</i>, <i>“expertise with smith's tools”</i>, <i>“Tool proficiency: Dice Set”</i>. Backgrounds keep their own Tool Proficiency setting on the Basics tab.</p>`
   },
   {
     id: "fightingstyle", title: "Fighting Style", icon: "fa-hand-fist", parent: "components",

@@ -802,6 +802,12 @@ class ItemBuilder5e extends ApplicationV2 {
         c.modSign=v(`c.${i}.modSign`)??c.modSign;
         if(c.effect==="rollModifier"){const once=checked(`c.${i}.oneRoll`);if(once!==undefined)c.oneRoll=once;c.rollTarget=modRollTarget(c);}
       }
+      if(c.type==="tool"){
+        c.tool=v(`c.${i}.tool`)??c.tool;
+        c.toolLabel=this._toolList().find(t=>t.id===c.tool)?.label??c.toolLabel;
+        c.proficiency=v(`c.${i}.proficiency`)??c.proficiency;
+        c.ability=v(`c.${i}.ability`)??c.ability;
+      }
       if(c.type==="skill"){
         c.skill=v(`c.${i}.skill`)??c.skill;
         c.proficiency=v(`c.${i}.proficiency`)??c.proficiency;
@@ -988,11 +994,18 @@ class ItemBuilder5e extends ApplicationV2 {
     if(type==="recharge")Object.assign(c,{name:"Recharge",target:"feature",featureName:"Channel Divinity",slotLevel:"3",amount:"1",all:false,onlyIfEmpty:false,thisItemOnly:false,trigger:"bonus",usesMode:"fixed",usesCount:"1",usesAbility:"cha",recovery:"lr",activation:"attuned"});
     if(type==="spell")Object.assign(c,{name:"Granted Spell",spellUuid:"",displayInSpellbook:true,castingAbility:"",level:"",usesMode:"unlimited",usesCount:"1",usesAbility:"cha",recovery:"lr"});
     if(type==="skill")Object.assign(c,{name:"Skill Training",skill:"acr",proficiency:"1",ability:""});
+    if(type==="tool"){const t=this._toolList().find(x=>x.id==="thief")??this._toolList()[0];Object.assign(c,{name:"Tool Training",tool:t?.id??"thief",toolLabel:t?.label??"Thieves' Tools",proficiency:"1",ability:""});}
     if(RULE_CATEGORIES[type])Object.assign(c,{type:"conditional",ruleCategory:type,name:RULE_CATEGORIES[type].label,sourceTypes:[],sourceSubtype:"",targetSubtype:"",sourceStatuses:[],targetStatuses:[],sizeCompare:"",sizeSteps:"1",activityName:"",targetTypes:[],effect:Object.keys(RULE_CATEGORIES[type].effects)[0],formula:type==="offensive"?"1d6":"",damageType:type==="offensive"?"radiant":"any",canCrit:false,ability:"",status:"",activeEffectKey:"",activeEffectMode:"2",activeEffectValue:"",trigger:type==="defensive"?"damage":"",rollTarget:"attack",skill:"",appliesTo:"self"});
     this.builderData.components.push(c);
   }
 
   /** Everything the description reader needs to know about this world. */
+  /** Single tools (no "Any …" groups), keyed by D&D5e's tool id: { id: "thief", label: "Thieves' Tools" }. */
+  _toolList(){
+    return (this.catalog.tools??[]).filter(t=>!String(t.key).endsWith(":*")).map(t=>({id:String(t.key).split(":").pop(),label:t.label}))
+      .filter((t,i,a)=>a.findIndex(x=>x.id===t.id)===i).sort((a,b)=>a.label.localeCompare(b.label));
+  }
+
   _describeContext(){
     // D&D5e config entries are a string, or an object with a label (or a name, for conditions).
     const label=(v,k)=>{const raw=typeof v==="string"?v:(v?.label??v?.name);return typeof raw==="string"?(game.i18n.localize(raw)||k):k;};
@@ -1164,6 +1177,16 @@ class ItemBuilder5e extends ApplicationV2 {
     const el=this.element, b=this.builderData;
     const picked=r.findings.filter((_,i)=>el?.querySelector(`[name="describe.pick.${i}"]`)?.checked??true);
     let added=0, basics=0, untypedNoWeapon=false;
+    // The text stays in the box until the item is saved, so it can be fixed and read again. Reading it again
+    // replaces what the last reading added (components, button labels, description text) instead of doubling it.
+    const last=b.describeRun, replaced=!!last;
+    if(last){
+      const gone=new Set(last.components??[]);
+      b.components=b.components.filter(c=>!gone.has(c.id));
+      if(last.activityEdits?.length)b.activityEdits=(b.activityEdits??[]).filter(e=>!last.activityEdits.includes(e._describeId));
+      if(last.descText&&b.description?.includes(last.descText))b.description=b.description.replace(last.descText,"").replace(/\n{3,}/g,"\n\n").trim();
+    }
+    const run=b.describeRun={components:[],activityEdits:[],descText:""};
     // "Make the Rod of Lordly Might, but …": load that item, apply the ticked changes to a copy, and start from it.
     const startPick=picked.find(f=>f.start);
     if(startPick){
@@ -1187,7 +1210,8 @@ class ItemBuilder5e extends ApplicationV2 {
       for(const p of result.problems)ui.notifications.warn(`Item Builder: ${p}`);
     }
     // Button labels for the item being built or edited: made when it's saved.
-    const buttonEdits=picked.filter(f=>f.edit&&f.current).map(f=>foundry.utils.deepClone(f.edit));
+    const buttonEdits=picked.filter(f=>f.edit&&f.current).map(f=>({...foundry.utils.deepClone(f.edit),_describeId:rid()}));
+    run.activityEdits=buttonEdits.map(e=>e._describeId);
     if(buttonEdits.length){
       b.activityEdits=[...(b.activityEdits??[]),...buttonEdits];basics+=buttonEdits.length;
       const hasForms=buttonEdits.some(e=>e.kind==="form"), hasLabels=buttonEdits.some(e=>e.kind!=="form");
@@ -1241,15 +1265,17 @@ class ItemBuilder5e extends ApplicationV2 {
         else{c.damageType="force";untypedNoWeapon=true;}
       }
       c.tier=f.tier;
+      run.components.push(c.id);
       added++;
     }
     const keep=el?.querySelector('[name="describe.keepText"]')?.checked;
     if(keep&&r.leftovers.length){
       const text=r.leftovers.map(l=>l.text).join(" ");
       b.description=[b.description?.trim(),text].filter(Boolean).join("\n\n");
+      run.descText=text;
     }
     this.describe.result=null;
-    if(added||basics)this.describe.text="";
+    if(replaced&&(added||basics))ui.notifications.info("Item Builder replaced what the previous reading added with this one.");
     if(untypedNoWeapon)ui.notifications.warn("The description didn't name a damage type for the extra damage, and there is no base weapon to take one from, so it is set to Force. Change it on the Offensive Effect card if needed.");
     if(startPick)ui.notifications.info(`Item Builder started from ${b.startFrom.name}${b.startFrom.edits.length?` with ${b.startFrom.edits.length} change${b.startFrom.edits.length===1?"":"s"}`:""}${added?` and added ${added} component${added===1?"":"s"}`:""}. Review it before saving; the original isn't changed.`);
     else ui.notifications.info(`Item Builder added ${added} component${added===1?"":"s"}${basics?` and filled in ${basics} basic setting${basics===1?"":"s"}`:""}. Review them below before saving.`);
@@ -1261,7 +1287,7 @@ class ItemBuilder5e extends ApplicationV2 {
       ${this._describePanel()}
       <div class="ib90-add">
         <div class="ib90-group"><h4>Character Traits</h4><div class="ib90-buttons">
-          ${btn("movement","fa-person-running","Movement")}${btn("sense","fa-eye","Senses")}${btn("ability","fa-dumbbell","Ability Score")}${btn("skill","fa-graduation-cap","Skill")}${btn("fightingStyle","fa-hand-fist","Fighting Style")}${btn("grantFeat","fa-medal","Feat")}${btn("initiative","fa-stopwatch","Initiative")}${this.builderData.category==="feat"?btn("halfAsi","fa-arrow-up-1-9","2024 Half-ASI"):""}
+          ${btn("movement","fa-person-running","Movement")}${btn("sense","fa-eye","Senses")}${btn("ability","fa-dumbbell","Ability Score")}${btn("skill","fa-graduation-cap","Skill")}${btn("tool","fa-screwdriver-wrench","Tool")}${btn("fightingStyle","fa-hand-fist","Fighting Style")}${btn("grantFeat","fa-medal","Feat")}${btn("initiative","fa-stopwatch","Initiative")}${this.builderData.category==="feat"?btn("halfAsi","fa-arrow-up-1-9","2024 Half-ASI"):""}
         </div></div>
         <div class="ib90-group"><h4>Actions</h4><div class="ib90-buttons">
           ${btn("spell","fa-wand-sparkles","Spell")}${btn("reaction","fa-bolt-lightning","Reaction")}${btn("recharge","fa-rotate","Recharge")}${btn("light","fa-lightbulb","Light")}${btn("reference","fa-align-left","Rules Text")}
@@ -1419,6 +1445,18 @@ class ItemBuilder5e extends ApplicationV2 {
       <label class="check"><input type="checkbox" name="c.${i}.displayInSpellbook" ${c.displayInSpellbook?"checked":""}> Show in Item Spells</label>
       ${usesFields(c,i,{recovery:{lr:"Long Rest",sr:"Short Rest",dawn:"Dawn",day:"Day",none:"Never"}})}
     </div>`;
+    if(c.type==="tool"){const list=this._toolList();const opts=list.some(t=>t.id===c.tool)?"":`<option value="${esc(c.tool)}" selected>${esc(c.toolLabel||c.tool)}</option>`;body=`<div class="grid2">
+      <label>Tool ${this._tip("The tool this item makes its owner proficient with. Rolls with it use D&D5e's own tool checks.")}
+        <select name="c.${i}.tool" data-searchable="Search tools…">${opts}${list.map(t=>`<option value="${esc(t.id)}" ${t.id===c.tool?"selected":""}>${esc(t.label)}</option>`).join("")}</select></label>
+      <label>Training ${this._tip("Proficient grants normal proficiency. Expertise doubles the proficiency bonus with this tool. A better training the character already has is kept.")}
+        <select name="c.${i}.proficiency">
+          <option value="1" ${String(c.proficiency)==="1"?"selected":""}>Proficient</option>
+          <option value="2" ${String(c.proficiency)==="2"?"selected":""}>Expertise</option>
+        </select></label>
+      <label>Use Ability ${this._tip("Leave Default to use the tool's normal ability (Dexterity for Thieves' Tools, and so on).")}
+        <select name="c.${i}.ability"><option value="">Default ability</option>${abilityOptions(c.ability)}</select></label>
+      ${this._activation(c,i)}
+    </div>`;}
     if(c.type==="skill")body=`<div class="grid2">
       <label>Skill ${this._tip("Choose the skill this item grants or modifies.")}
         <select name="c.${i}.skill">${skillOptions(c.skill)}</select></label>
@@ -1567,6 +1605,7 @@ class ItemBuilder5e extends ApplicationV2 {
     if(c.type==="requirement")return `${tier}: ${esc(requirementLine(c))}.`;
     if(c.type==="light")return `${tier}: ${esc(lightLine(c))}.`;
     if(c.type==="fightingStyle"){const all=this.catalog.fightingStyles??[];const nm=u=>all.find(x=>x.uuid===u)?.name??"a Fighting Style";return `${tier}: ${c.mode==="gm"?`gains ${esc(nm(c.styleUuid))}`:`player chooses a Fighting Style${c.poolUuids?.length?` (${esc(c.poolUuids.map(nm).join(", "))})`:""}`}.`;}
+    if(c.type==="tool"){const training=String(c.proficiency)==="2"?"Expertise":"Proficiency";const abil=c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:"";return `${tier}: ${training} with ${esc(c.toolLabel||c.tool)}${esc(abil)}.`}
     if(c.type==="skill"){const sk=cfg("skills",{})[c.skill];const training=String(c.proficiency)==="2"?"Expertise":"Proficiency";const abil=c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:"";return `${tier}: ${training} in ${esc(loc(sk,c.skill))}${esc(abil)}.`}
     if(c.type==="halfAsi")return `${tier}: +1 ${c.selectionMode==="fixed"?esc(loc(cfg("abilities",{})[c.ability],c.ability)):c.selectedAbility?esc(loc(cfg("abilities",{})[c.selectedAbility],c.selectedAbility)):"ability score chosen by the player"} (maximum 20).`;
     if(c.type==="reference")return `${tier}: ${esc(c.name)} — ${esc(c.text||"No rules text entered")}`;
@@ -1632,6 +1671,7 @@ class ItemBuilder5e extends ApplicationV2 {
     if(c.type==="sense")return `${tier} — ${c.name}: ${c.mode==="add"?"increase":"grant/set"} ${c.sense} ${c.value} feet`;
     if(c.type==="ability")return `${tier} — ${c.name}: ${c.mode==="override"?"set":"increase"} ${loc(cfg("abilities",{})[c.ability],c.ability)} ${c.mode==="override"?"to":"by"} ${c.value}`;
     if(c.type==="halfAsi")return `${tier} — ${c.name}: +1 ability score (maximum 20; ${c.selectionMode==="fixed"?loc(cfg("abilities",{})[c.ability],c.ability):"player choice"})`;
+    if(c.type==="tool")return `${tier} — ${c.name}: ${String(c.proficiency)==="2"?"expertise":"proficiency"} with ${c.toolLabel||c.tool}${c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:""}`;
     if(c.type==="skill")return `${tier} — ${c.name}: ${String(c.proficiency)==="2"?"expertise":"proficiency"} in ${loc(cfg("skills",{})[c.skill],c.skill)}${c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:""}`;
     if(c.type==="spell"){const spell=this.catalog.spells.find(s=>s.uuid===c.spellUuid)??resolveUuidSync(c.spellUuid);return `${tier} — ${c.name}: grants ${spell?.name??"selected spell"}`;}
     if(c.type==="reaction")return `${tier} — ${c.name}: ${reactionSummary(c,k=>loc(cfg("abilities",{})[k],k))}`;
@@ -1643,7 +1683,7 @@ class ItemBuilder5e extends ApplicationV2 {
   }
 
   _effect(c,itemName,activeTier){
-    if(!["movement","sense","ability","skill","halfAsi","initiative"].includes(c.type))return null;
+    if(!["movement","sense","ability","skill","tool","halfAsi","initiative"].includes(c.type))return null;
     const active=Number(c.tier)<=Number(activeTier);
     const changes=[];
 
@@ -1672,6 +1712,13 @@ class ItemBuilder5e extends ApplicationV2 {
     } else if(c.type==="skill"){
       changes.push({key:`system.skills.${c.skill}.value`,type:"override",value:String(String(c.proficiency)==="2"?2:1),priority:20});
       if(c.ability)changes.push({key:`system.skills.${c.skill}.ability`,type:"override",value:String(c.ability),priority:21});
+    } else if(c.type==="tool"){
+      if(!c.tool)return null;
+      // "upgrade" keeps a better training the character already has; the ability is set so the
+      // tool uses its own (Thieves' Tools: Dexterity) rather than D&D5e's default for a new entry.
+      changes.push({key:`system.tools.${c.tool}.value`,type:"upgrade",value:String(String(c.proficiency)==="2"?2:1),priority:20});
+      const ability=c.ability||globalThis.CONFIG?.DND5E?.tools?.[c.tool]?.ability||"";
+      if(ability)changes.push({key:`system.tools.${c.tool}.ability`,type:"override",value:String(ability),priority:c.ability?21:1});
     }
 
     return withEffectChanges({name:`${itemName}: ${c.name}`,img:"icons/svg/aura.svg",transfer:true,disabled:!active,flags:{[MODULE_ID]:{componentId:c.id,minTier:Number(c.tier)||1,activation:c.activation,managed:true}}},changes);
@@ -1878,6 +1925,9 @@ class ItemBuilder5e extends ApplicationV2 {
         ui.notifications.info(`Item Builder: Created "${item.name}".`);
       }
       item.sheet?.render({force:true});
+      // Saved: the description has done its job.
+      this.describe.text="";this.describe.result=null;b.describeRun=null;
+      if(this.rendered)this.render();
     }catch(err){console.error(`${MODULE_ID} | save failed`,err);ui.notifications.error(`Item Builder could not save the item: ${err.message}`)}
   }
 }
