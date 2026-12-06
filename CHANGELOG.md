@@ -2,6 +2,24 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.6.0 Species and subclasses
+
+- **New: Species.** Choose *Species* as the Item Category. It’s built like D&D5e’s 2024 species, and D&D5e runs it when the species is dropped on a character.
+  - Creature type, size (one, or the player’s choice such as Medium or Small), speeds and senses go in the species’ own fields.
+  - Traits go on the new **Traits** tab. Each is its own feature on the character sheet.
+  - Write a trait’s rules text and Item Builder builds it as a Species Trait, reading the text with Describe It so its rules work (resistances, advantage, spells, uses…). Or pick an existing trait or feat.
+  - **Add a Choice** for “choose one” traits such as a lineage or ancestry.
+- **New: Subclasses.** Choose *Subclass* as the Item Category and pick its class. D&D5e offers it when the class reaches the subclass level, then adds each feature as the character levels up.
+  - Features go on the new **Features** tab, each at its level. Written ones are built as Class Features with their rules read by Describe It; existing ones can be picked too. Choices work as for species.
+  - **Scale Values:** numbers, dice or distances that grow with level (*3: d8, 10: d10, 18: d12*), used in formulas as `@scale.<subclass>.<name>`.
+  - **Always-Prepared Spells** by class level (Domain or Oath spells), and optional spellcasting for subclasses such as a one-third caster.
+- **Describe It reads a whole species or subclass**, pasted the way the rules print it.
+  - Species: *“Creature Type: Humanoid / Size: Medium / Speed: 30 feet / Trait Name. What it does.”*
+  - Subclass: *“Fighter Subclass: Champion / Level 3: Improved Critical / …”*. A table of spells by level becomes always-prepared spells.
+- The species or subclass and the traits or features Item Builder wrote are copied to the **Item Builder Character Options** compendium, and the species or subclass grants those copies, so players can add them themselves. The written ones are kept in an Items folder named after the species or subclass.
+- Editing a species or subclass rebuilds only the traits or features whose text changed. Characters keep the choices they made.
+- D&D5e’s own species and subclasses (and hand-made ones) can be opened in Item Builder: their size, speeds, senses, features, scale values and spells are read in.
+
 ## v1.5.0 Weapons with several forms, tool proficiencies
 
 - **Describe It can make a new weapon with several forms.** For example *“Make a weapon that has two sides. One side is a greataxe and the other side is a maul. Label button 1 ‘Greataxe’ and button 2 ‘Maul’.”*

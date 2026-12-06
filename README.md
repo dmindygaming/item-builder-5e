@@ -1,6 +1,6 @@
 # Item Builder 5e
 
-Build D&D5e magic items, weapons, armor, spellcasting foci and feats in Foundry VTT without hand-editing item data. Item Builder writes every rule it can into the item itself (activities, Active Effects, D&D5e advancement), so items keep working for players and in other worlds. Items can be exported and imported between worlds.
+Build D&D5e magic items, weapons, armor, spellcasting foci, feats, backgrounds, species and subclasses in Foundry VTT without hand-editing item data. Item Builder writes every rule it can into the item itself (activities, Active Effects, D&D5e advancement), so items keep working for players and in other worlds. Items can be exported and imported between worlds.
 
 **Supports:** Foundry VTT 13 and 14 · D&D5e 5.3 and 6.0.6+
 
