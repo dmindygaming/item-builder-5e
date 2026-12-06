@@ -340,3 +340,26 @@
 .item-builder-5e .ib33-root .ib97-status-block > summary { cursor: pointer; list-style: revert; }
 .item-builder-5e .ib33-root .ib97-status-block[open] > summary { margin-bottom: 6px; }
 .item-builder-5e .ib33-root .ib97-status-grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
+
+/* v1.6.0 species and subclasses */
+.item-builder-5e .ib33-root .ib160-nums { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .3rem .8rem; align-items: end; }
+.item-builder-5e .ib33-root .ib160-nums legend { grid-column: 1 / -1; }
+.item-builder-5e .ib33-root .ib160-nums label.check { display: flex; align-items: center; gap: .35rem; }
+.item-builder-5e .ib33-root .ib160-nums label.check input { width: auto; margin: 0; }
+.item-builder-5e .ib33-root .ib160-block { grid-column: 1 / -1; display: grid; gap: .4rem; }
+.item-builder-5e .ib33-root .ib160-block > button { justify-self: start; width: auto; }
+.item-builder-5e .ib33-root .ib160-scale { display: grid; grid-template-columns: minmax(120px, 1.2fr) 110px minmax(160px, 2fr) minmax(90px, 1fr) auto; gap: .4rem; align-items: center; }
+.item-builder-5e .ib33-root .ib160-spells { display: grid; grid-template-columns: 110px 1fr auto; gap: .5rem; align-items: start; padding: .4rem; border: 1px solid #7774; border-radius: 6px; }
+.item-builder-5e .ib33-root .ib160-scale button, .item-builder-5e .ib33-root .ib160-spells > button { width: auto; }
+.item-builder-5e .ib33-root .ib160-features { display: grid; gap: .6rem; margin: .8rem 0; }
+.item-builder-5e .ib33-root .ib160-card { display: grid; gap: .45rem; padding: .6rem .7rem; border: 1px solid #7775; border-radius: 8px; background: #7770a; }
+.item-builder-5e .ib33-root .ib160-card.choice { border-color: #c9a34a88; background: #c9a34a0d; }
+.item-builder-5e .ib33-root .ib160-option { display: grid; gap: .4rem; margin-left: .8rem; padding: .45rem .6rem; border-left: 3px solid #c9a34a66; }
+.item-builder-5e .ib33-root .ib160-head { display: flex; align-items: center; gap: .5rem; }
+.item-builder-5e .ib33-root .ib160-head > input { flex: 1; font-weight: 600; }
+.item-builder-5e .ib33-root .ib160-head > button { width: auto; flex: 0 0 auto; }
+.item-builder-5e .ib33-root .ib160-tag { flex: 0 0 auto; padding: .05rem .45rem; border-radius: 999px; font-size: .75em; text-transform: uppercase; letter-spacing: .04em; background: #7772; }
+.item-builder-5e .ib33-root .ib160-level, .item-builder-5e .ib33-root .ib160-count { display: flex; align-items: center; gap: .3rem; flex: 0 0 auto; white-space: nowrap; }
+.item-builder-5e .ib33-root .ib160-level input, .item-builder-5e .ib33-root .ib160-count input { width: 3.6em; }
+.item-builder-5e .ib33-root .ib160-card .hint i { color: #4c9a5c; }
+.item-builder-5e .ib33-root .ib160-spells .ib95-pool { grid-column: auto; }
