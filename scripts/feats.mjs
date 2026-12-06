@@ -217,7 +217,7 @@ export async function removeGrantedFeats(item) {
 /*  Feat compendium                             */
 /* -------------------------------------------- */
 
-const packCollection = () => `world.${FEAT_PACK_NAME}`;
+export const packCollection = () => `world.${FEAT_PACK_NAME}`;
 
 /** The player-visible compendium for builder feats, created on first use (GM only). */
 export async function featPack({ create=true }={}) {
@@ -232,10 +232,12 @@ export async function featPack({ create=true }={}) {
   return pack;
 }
 
-/** Should this item have a copy in the Character Options compendium? (Builder feats and backgrounds.) */
+/** Should this item have a copy in the Character Options compendium? (Builder feats, backgrounds, species, subclasses and their features.) */
 export function publishesToPack(item) {
   if ( !item || item.documentName !== "Item" || item.pack || item.parent || !item.flags?.[MODULE_ID]?.components ) return false;
-  return item.type === "background" || (item.type === "feat" && item.system?.type?.value === "feat");
+  // Species and subclasses, and the traits and features Item Builder made for them, too: players need to reach
+  // them, and the species or subclass grants the compendium copies.
+  return ["background", "race", "subclass"].includes(item.type) || (item.type === "feat" && ["feat", "race", "class"].includes(item.system?.type?.value));
 }
 
 /** Copy (or refresh) a builder feat in the feat compendium. Returns the compendium copy. */

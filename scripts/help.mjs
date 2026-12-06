@@ -32,7 +32,7 @@ export const HELP_SECTIONS = [
       ${where("Builder → <b>Basics</b> tab")}
       <dl>
         <dt>Name</dt><dd>The item's name.</dd>
-        <dt>Item Category</dt><dd>Weapon, Armor, Spellcasting Focus, Other Equipment, Consumable, Feat / Feature, or <a data-jump="background">Background</a>. The other fields change to match.</dd>
+        <dt>Item Category</dt><dd>Weapon, Armor, Spellcasting Focus, Other Equipment, Consumable, Feat / Feature, <a data-jump="background">Background</a>, <a data-jump="species">Species</a> or <a data-jump="subclass">Subclass</a>. The other fields change to match.</dd>
         <dt>Weapon Type / Armor Type / Spellcasting Class</dt><dd>Narrows the Base Item list (weapons, armor and shields, or the foci a class can use).</dd>
         <dt>Base Item</dt><dd>Starts from a real D&amp;D5e item (Longsword, Plate, Arcane Focus…), keeping its native data. Click the list and type to search; arrow keys and Enter pick a result.</dd>
         <dt>Damage Dice, Damage Type, Versatile Dice</dt><dd>Weapons only. Filled from the base weapon; change them to make a custom weapon.</dd>
@@ -55,10 +55,38 @@ export const HELP_SECTIONS = [
       <p>D&amp;D5e asks the player for these choices when the background is dropped on a character. Starting equipment can be added on the background's own sheet. Components such as senses or rule effects can be added too. See <a data-jump="charoptions">Character Options compendium</a> for where players find it.</p>`
   },
   {
+    id: "species", title: "Species", icon: "fa-people-group",
+    body: `
+      ${where("Builder → Basics → Item Category: <b>Species</b>, then the <b>Traits</b> tab")}
+      <p>Makes a 2024 species built the same way as D&amp;D5e's own:</p>
+      <dl>
+        <dt>Creature Type, Size, Speed, Senses</dt><dd>On the Basics tab, in the species' own fields. Tick more than one size to let the player choose (Medium or Small); the Size Description is what they see when choosing.</dd>
+        <dt>Traits</dt><dd>On the <b>Traits</b> tab. Each trait is its own feature on the character's sheet. <b>Write it here</b>: give it a name and its rules text, and Item Builder builds it as a Species Trait item, reading the text with <a data-jump="describe">Describe It</a> so its rules work (resistances, advantage, spells, uses…). Or <b>use an existing trait</b>, class feature or feat from your compendiums.</dd>
+        <dt>Choices</dt><dd><b>Add a Choice</b> for a “choose one” trait such as a lineage or ancestry: the player picks from its options when the species is added.</dd>
+      </dl>
+      <p><b>Describe It</b> on the Traits tab reads a whole species pasted the way the rules print it: <i>Creature Type: Humanoid</i>, <i>Size: Medium (about 4–5 feet tall)</i>, <i>Speed: 30 feet</i>, then each trait as <i>“Trait Name. What it does.”</i> Darkvision goes into the species' senses.</p>
+      <p>When saved, the traits Item Builder wrote are kept in an Items folder named after the species. They, and the species, are copied to the <a data-jump="charoptions">Character Options compendium</a>, and the species grants those copies, so players can add it themselves. Changing a trait's name or text and saving rebuilds that trait; characters keep the choices they made. D&amp;D5e's own species (and ones made by hand) can be opened in Item Builder too: their size, speeds, senses and traits are read in.</p>`
+  },
+  {
+    id: "subclass", title: "Subclasses", icon: "fa-book-open-reader",
+    body: `
+      ${where("Builder → Basics → Item Category: <b>Subclass</b>, then the <b>Features</b> tab")}
+      <p>Makes a 2024 subclass built the same way as D&amp;D5e's own. D&amp;D5e offers it when its class reaches the subclass level, then adds each feature (and asks for any choices) as the character levels up.</p>
+      <dl>
+        <dt>Class</dt><dd>The class it belongs to, on the Basics tab.</dd>
+        <dt>Features</dt><dd>On the <b>Features</b> tab, each at its level. Written here, a feature is built as a Class Feature item and its rules text is read with <a data-jump="describe">Describe It</a>; or use an existing feature or feat. <b>Add a Choice</b> for a “choose one” feature.</dd>
+        <dt>Scale Values</dt><dd>Numbers, dice or distances that grow with level, written as <i>3: d8, 10: d10, 18: d12</i>. Features use them in formulas as <code>@scale.&lt;subclass&gt;.&lt;identifier&gt;</code>; the preview shows the exact name.</dd>
+        <dt>Always-Prepared Spells</dt><dd>Spells the subclass always has prepared from a class level on (Domain or Oath spells). They don't count against the spells a character prepares.</dd>
+        <dt>Spellcasting</dt><dd>Only for subclasses that add spellcasting to a class without it, such as a one-third caster.</dd>
+      </dl>
+      <p><b>Describe It</b> on the Features tab reads a whole subclass pasted the way the rules print it: <i>Fighter Subclass: Champion</i>, then each feature as <i>Level 3: Improved Critical</i> followed by what it does. A table of spells by class level (<i>3 | Aid, Bless</i>) becomes always-prepared spells. Text before the first feature becomes the subclass's description.</p>
+      <p>Like species, the features Item Builder wrote are kept in an Items folder and copied, with the subclass, to the <a data-jump="charoptions">Character Options compendium</a>.</p>`
+  },
+  {
     id: "charoptions", title: "Character Options Compendium", icon: "fa-box-archive",
     body: `
       ${where("Compendium Packs sidebar → <b>Item Builder Character Options</b>")}
-      <p>Every feat and background you make with Item Builder is copied into this world compendium, which players can see. That is where D&amp;D5e's level-up feat browser and compendium browser look, so your feats appear when a character gains a feat, and your backgrounds when one is made. The compendium is created the first time you save a feat or background, and feats made before it existed are copied in automatically.</p>
+      <p>Every feat, background, species and subclass you make with Item Builder (and the traits and features it writes for them) is copied into this world compendium, which players can see. That is where D&amp;D5e's level-up feat browser and compendium browser look, so your feats appear when a character gains a feat, and your backgrounds when one is made. The compendium is created the first time you save a feat or background, and feats made before it existed are copied in automatically.</p>
       <p>The copy in the <b>Items</b> sidebar is the one you edit; saving it (or changing its tier) refreshes the compendium copy. Editing the compendium copy in Item Builder opens the sidebar original instead. Deleting the sidebar feat leaves the compendium copy in place.</p>`
   },
   {

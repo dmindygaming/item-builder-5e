@@ -1,10 +1,10 @@
 import {
-  MODULE_ID, effectChangesUpdate, halfAsiChange, movementKey, normalizeAttunement,
+  MODULE_ID, effectChangesUpdate, halfAsiChange, isDnd5e6, movementKey, normalizeAttunement,
   USES_MODES, magicalPropertyUpdate, readEffectChanges, readRarity, stripBuilderDescription, usesFormula, usesLabel, usesSetting, remapChangeKey, resolveUuid, resolveUuidSync, senseKey, statusEffectList,
   rarityForTier, withEffectChanges, writeRarity, initiativeBonusKey, initiativeFormula
 } from "./compat.mjs";
 import { ItemExportApp, ItemImportApp, exportItemsToFile } from "./portability.mjs";
-import { applyNativeAsi, halfAsiHandled, halfAsiIsNative, upgradeHalfAsi } from "./asi.mjs";
+import { advancementObject as advancementMap, applyNativeAsi, halfAsiHandled, halfAsiIsNative, upgradeHalfAsi } from "./asi.mjs";
 import { enhanceSearchableSelects } from "./combo.mjs";
 import { refreshItemDescription, ruleSentence, selfSide, withoutProperties } from "./describe.mjs";
 import { ItemBuilderHelp, registerHelpMenu } from "./help.mjs";
@@ -18,14 +18,15 @@ import { parseDescription } from "./parse.mjs";
 import { applyEdits, findStartItem, parseEdits, readActivityEdits, readFormsText, ruleCandidates, splitClauses, normalize as normalizeText } from "./edit.mjs";
 import { planForms, registerFormHooks, syncForms } from "./forms.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
-import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
+import { FEAT_POOLS, FEAT_PACK_LABEL, applyFeatAdvancement, featGrantIsNative, packCollection, publishFeat, publishesToPack, registerFeatHooks, sourceOfCopy, syncFeatGrants } from "./feats.mjs";
+import { CASTER_PROGRESSIONS, SCALE_TYPES, SENSE_KEYS, SIZE_KEYS as ORIGIN_SIZES, SPEED_KEYS, applyOriginAdvancement, applySpeciesSystem, applySubclassSystem, featureSettings, featureUuid, originLines, parseScaleText, parseSpecies, parseSubclass, readOrigin, rid as originRid, scaleText, slug, speciesSettings, subclassSettings } from "./origins.mjs";
 import {
   DAMAGE_RULES, DEFENSIVE_TRIGGERS, FORMULA_RULES, OFFENSIVE_DAMAGE_RULES, ROLL_TARGETS, RULE_CATEGORIES,
   STATUS_TARGETS, TARGET_DURATIONS, USE_LIMITS, isTargetEffect, MOD_WHO, modRollTargets, modRollTarget, SIZE_COMPARE, SIZE_KEYS, statusChoices, handlingLabel, hasAutomationEffect, participantLabels, triggerOptions, match, registerRuleHooks, ruleDiagnostic,
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.5.0";
+const MODULE_VERSION = "1.6.0";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -192,7 +193,7 @@ class ItemBuilder5e extends ApplicationV2 {
   constructor(options={}) {
     super(options);
     this.activeTab = "basics";
-    this.catalog = { spells:[], weapons:[], armor:[], shields:[], focuses:[], equipment:[], existing:[], fightingStyles:[], feats:[], tools:[] };
+    this.catalog = { spells:[], weapons:[], armor:[], shields:[], focuses:[], equipment:[], existing:[], fightingStyles:[], feats:[], tools:[], features:[], classes:[] };
     this.catalogLoaded = false;
     // A feat's compendium copy is refreshed from its Items-sidebar original, so edit that instead.
     const source = sourceOfCopy(options.editItem);
@@ -227,6 +228,9 @@ class ItemBuilder5e extends ApplicationV2 {
       ],
       progressionNotes:"",
       background:foundry.utils.deepClone(DEFAULT_BACKGROUND),
+      species:speciesSettings(),
+      subclass:subclassSettings(),
+      features:[],
       components:[]
     };
 
@@ -257,7 +261,22 @@ class ItemBuilder5e extends ApplicationV2 {
     this.builderData.progressionNotes = String(ib.progressionNotes ?? "");
 
     if (ib.background || item.type === "background") this.builderData.background = backgroundSettings(ib.background ?? { wealth: String(item.system?.wealth ?? "") });
-    const cat = ib.category ?? (item.type === "background" ? "background" : undefined);
+    if (item.type === "race" || item.type === "subclass") {
+      const kind = item.type === "race" ? "species" : "subclass";
+      if (ib.features) {
+        if (kind === "species") this.builderData.species = speciesSettings(ib.species);
+        else this.builderData.subclass = subclassSettings(ib.subclass);
+        this.builderData.features = featureSettings(ib.features, { kind });
+      } else {
+        // Made elsewhere (D&D5e's own, or by hand): read its advancement, and replace it on save.
+        const read = readOrigin(item.toObject?.() ?? item);
+        if (read.species) this.builderData.species = read.species;
+        if (read.subclass) this.builderData.subclass = read.subclass;
+        this.builderData.features = read.features;
+        this.builderData.replaceAdvancement = read.importedIds;
+      }
+    }
+    const cat = ib.category ?? ({ background: "background", race: "species", subclass: "subclass" })[item.type];
     if (cat==="shield") {this.builderData.category="armor";this.builderData.armorType="shield";}
     else if (cat) this.builderData.category = cat;
     else if (item.type === "weapon") this.builderData.category = "weapon";
@@ -310,7 +329,9 @@ class ItemBuilder5e extends ApplicationV2 {
       shields: new Map(),
       focuses: new Map(),
       equipment: new Map(),
-      existing: new Map()
+      existing: new Map(),
+      features: new Map(),
+      classes: new Map()
     };
 
     const normalizeName = name => String(name ?? "")
@@ -409,7 +430,8 @@ class ItemBuilder5e extends ApplicationV2 {
             "system.rarities",
             "system.magicalBonus",
             "system.attunement",
-            "system.properties"
+            "system.properties",
+            "system.identifier"
           ]
         });
       } catch (_) {
@@ -424,6 +446,18 @@ class ItemBuilder5e extends ApplicationV2 {
 
         if (e.type === "spell") {
           addPreferred("spells", entry, pack, e);
+          continue;
+        }
+
+        // Species traits and class features, for species and subclasses to grant; classes, for subclasses to belong to.
+        if (e.type === "feat" && ["race","class"].includes(foundry.utils.getProperty(e, "system.type.value"))) {
+          buckets.features.set(uuid, { ...entry, kind: foundry.utils.getProperty(e, "system.type.value"), source: pack.metadata?.label ?? pack.collection, _rank: 0 });
+          continue;
+        }
+        if (e.type === "class") {
+          const id = String(foundry.utils.getProperty(e, "system.identifier") || slug(e.name));
+          const prev = buckets.classes.get(id), rank = packRank(pack);
+          if (!prev || rank > prev._rank) buckets.classes.set(id, { identifier: id, name: e.name, uuid, _rank: rank });
           continue;
         }
 
@@ -502,6 +536,13 @@ class ItemBuilder5e extends ApplicationV2 {
       if (!buckets.existing.has(key)) buckets.existing.set(key, { uuid: item.uuid, name: item.name, type: item.type, img: item.img, _rank: -2000 });
     }
 
+    for (const item of game.items?.filter(i => i.type === "feat" && ["race","class"].includes(i.system?.type?.value)) ?? [])
+      buckets.features.set(item.uuid, { uuid: item.uuid, name: item.name, type: item.type, img: item.img, kind: item.system.type.value, source: "World", _rank: 0 });
+    for (const item of game.items?.filter(i => i.type === "class") ?? []) {
+      const id = String(item.system?.identifier || slug(item.name));
+      if (!buckets.classes.has(id)) buckets.classes.set(id, { identifier: id, name: item.name, uuid: item.uuid, _rank: -2000 });
+    }
+
     const finish = map => [...map.values()]
       .map(({_rank, _pack, _packLabel, ...entry}) => entry)
       .sort((a,b) => a.name.localeCompare(b.name, undefined, {sensitivity:"base"}));
@@ -513,6 +554,11 @@ class ItemBuilder5e extends ApplicationV2 {
     this.catalog.focuses = finish(buckets.focuses);
     this.catalog.equipment = finish(buckets.equipment);
     this.catalog.existing = finish(buckets.existing);
+    this.catalog.features = finish(buckets.features);
+    // The 2024 rules' classes, then any other class in the world's compendiums.
+    const classes = new Map(Object.entries(CLASS_CHOICES).map(([identifier, name]) => [identifier, { identifier, name }]));
+    for (const c of buckets.classes.values()) if (!classes.has(c.identifier)) classes.set(c.identifier, { identifier: c.identifier, name: c.name });
+    this.catalog.classes = [...classes.values()].sort((a, b) => a.name.localeCompare(b.name));
     try { this.catalog.fightingStyles = await fightingStyles(); } catch { this.catalog.fightingStyles = []; }
     try { this.catalog.feats = await featCatalog.feats(); } catch { this.catalog.feats = []; }
     try { this.catalog.tools = await toolChoices(); } catch { this.catalog.tools = []; }
@@ -590,7 +636,7 @@ class ItemBuilder5e extends ApplicationV2 {
     el.querySelector("[name='category']")?.addEventListener("change",()=>{
       this._capture();
       const cat=this.builderData.category;
-      this.builderData.nativeType = cat==="weapon" ? "weapon" : ["armor","focus","equipment"].includes(cat) ? "equipment" : cat;
+      this.builderData.nativeType = cat==="weapon" ? "weapon" : ["armor","focus","equipment"].includes(cat) ? "equipment" : cat==="species" ? "race" : cat;
       this.builderData.baseUuid="";
       this.render({force:true});
     });
@@ -618,13 +664,38 @@ class ItemBuilder5e extends ApplicationV2 {
     el.querySelector("[data-describe-read]")?.addEventListener("click",e=>{
       e.preventDefault(); this._capture();
       if(!this.describe.text.trim())return ui.notifications.warn("Write or paste a description first.");
-      try{this.describe.result=this._readEditRequest(this.describe.text)??this._readButtonRequest(this.describe.text)??parseDescription(this.describe.text,this._describeContext());}
+      try{this.describe.result=["species","subclass"].includes(this.builderData.category)?this._readOrigin(this.describe.text):(this._readEditRequest(this.describe.text)??this._readButtonRequest(this.describe.text)??parseDescription(this.describe.text,this._describeContext()));}
       catch(err){console.error(`${MODULE_ID} | Describe It failed`,err);return ui.notifications.error("Item Builder couldn't read that description. See the console (F12) for details.");}
       if(!this.describe.result.findings.length)ui.notifications.info("Item Builder didn't recognize any rules in that description. Try wording like “resistance to fire damage” or “cast Misty Step once per long rest”.");
       this.render({force:true});
     });
     el.querySelector("[data-describe-apply]")?.addEventListener("click",async e=>{e.preventDefault();this._capture();await this._applyDescribe();this.render({force:true});});
     el.querySelector("[data-describe-clear]")?.addEventListener("click",e=>{e.preventDefault();this._capture();this.describe.result=null;this.render({force:true});});
+
+    // Species and subclass: traits / features, choices, scale values, always-prepared spells.
+    const redo=fn=>e=>{e.preventDefault();this._capture();fn(e.currentTarget);this.render({force:true});};
+    const kindOf=()=>this.builderData.category==="subclass"?"subclass":"species";
+    el.querySelectorAll("[data-feature-add]").forEach(btn=>btn.addEventListener("click",redo(t=>{
+      const b=this.builderData, rows=b.features=featureSettings(b.features,{kind:kindOf()});
+      const level=kindOf()==="subclass"?(rows.at(-1)?.level??3):0;
+      rows.push(t.dataset.featureAdd==="choice"?{kind:"choice",id:originRid(),level,name:"",count:1,options:[{id:originRid(),name:"",text:"",uuid:""},{id:originRid(),name:"",text:"",uuid:""}]}:{kind:"feature",id:originRid(),level,name:"",text:"",uuid:""});
+    })));
+    el.querySelectorAll("[data-option-add]").forEach(btn=>btn.addEventListener("click",redo(t=>{
+      const f=this.builderData.features[Number(t.dataset.optionAdd)]; if(f?.kind==="choice")f.options.push({id:originRid(),name:"",text:"",uuid:""});
+    })));
+    el.querySelectorAll("[data-feature-remove]").forEach(btn=>btn.addEventListener("click",redo(t=>{
+      const [i,j]=t.dataset.featureRemove.split(".").map(Number); const rows=this.builderData.features;
+      if(Number.isInteger(j))rows[i]?.options?.splice(j,1); else rows.splice(i,1);
+    })));
+    el.querySelectorAll("[data-feature-pick]").forEach(sel=>sel.addEventListener("change",redo(()=>{})));
+    el.querySelector("[data-scale-add]")?.addEventListener("click",redo(()=>{const sc=this.builderData.subclass=subclassSettings(this.builderData.subclass);sc.scales.push({id:originRid(),title:"",identifier:"",type:"number",values:{}});}));
+    el.querySelectorAll("[data-scale-remove]").forEach(btn=>btn.addEventListener("click",redo(t=>{this.builderData.subclass.scales.splice(Number(t.dataset.scaleRemove),1);})));
+    el.querySelector("[data-spells-add]")?.addEventListener("click",redo(()=>{const sc=this.builderData.subclass=subclassSettings(this.builderData.subclass);sc.spells.push({id:originRid(),level:sc.spells.length?Math.min(20,sc.spells.at(-1).level+2):3,uuids:[]});}));
+    el.querySelectorAll("[data-spells-remove]").forEach(btn=>btn.addEventListener("click",redo(t=>{this.builderData.subclass.spells.splice(Number(t.dataset.spellsRemove),1);})));
+    el.querySelectorAll("[data-spell-remove]").forEach(btn=>btn.addEventListener("click",redo(t=>{const [i,u]=t.dataset.spellRemove.split("|");const x=this.builderData.subclass.spells[Number(i)];if(x)x.uuids=x.uuids.filter(y=>y!==u);})));
+    el.querySelectorAll('select[name^="sc.spells."][name$=".add"]').forEach(sel=>sel.addEventListener("change",redo(t=>{const x=this.builderData.subclass.spells[Number(t.name.split(".")[2])];if(x&&t.value&&!x.uuids.includes(t.value))x.uuids.push(t.value);})));
+    el.querySelector('[name="sc.progression"]')?.addEventListener("change",redo(()=>{}));
+    el.querySelectorAll('select[name^="sc.scale."][name$=".type"]').forEach(sel=>sel.addEventListener("change",redo(()=>{})));
 
     el.querySelectorAll('select[name$=".poolAdd"]').forEach(sel=>sel.addEventListener("change",e=>{
       this._capture();
@@ -707,6 +778,33 @@ class ItemBuilder5e extends ApplicationV2 {
       bg.skills=[v("bg.skill.0")??"",v("bg.skill.1")??""];
       bg.tool=v("bg.tool")??bg.tool; bg.featUuid=v("bg.featUuid")??bg.featUuid; bg.wealth=v("bg.wealth")??bg.wealth;
       bg.languages=!!checked("bg.languages");
+    }
+    if(el.querySelector('[name="sp.type"]')){
+      const sp=b.species=speciesSettings(b.species);
+      sp.creatureType=v("sp.type")??sp.creatureType; sp.subtype=v("sp.subtype")??sp.subtype; sp.sizeHint=v("sp.sizeHint")??sp.sizeHint;
+      const sizes=ORIGIN_SIZES.filter(k=>checked(`sp.size.${k}`)); sp.sizes=sizes.length?sizes:sp.sizes;
+      for(const k of SPEED_KEYS)sp.speeds[k]=v(`sp.speed.${k}`)??sp.speeds[k];
+      for(const k of SENSE_KEYS)sp.senses[k]=v(`sp.sense.${k}`)??sp.senses[k];
+      sp.hover=!!checked("sp.hover");
+    }
+    if(el.querySelector('[name="sc.class"]')){
+      const sc=b.subclass=subclassSettings(b.subclass);
+      sc.classIdentifier=v("sc.class")??sc.classIdentifier;
+      sc.spellcasting.progression=v("sc.progression")??sc.spellcasting.progression;
+      sc.spellcasting.ability=v("sc.ability")??sc.spellcasting.ability;
+      sc.scales.forEach((x,i)=>{x.title=v(`sc.scale.${i}.title`)??x.title;x.identifier=v(`sc.scale.${i}.identifier`)??x.identifier;x.type=v(`sc.scale.${i}.type`)??x.type;
+        const t=v(`sc.scale.${i}.values`);if(t!==undefined)x.values=parseScaleText(t);});
+      sc.spells.forEach((x,i)=>{x.level=Number(v(`sc.spells.${i}.level`)??x.level)||x.level;});
+    }
+    if(el.querySelector("[data-features]")){
+      const kind=b.category==="subclass"?"subclass":"species";
+      b.features=featureSettings(b.features,{kind});
+      const one=(f,p)=>{f.name=v(`${p}.name`)??f.name;f.text=v(`${p}.text`)??f.text;f.uuid=v(`${p}.uuid`)??f.uuid;};
+      b.features.forEach((f,i)=>{
+        if(kind==="subclass")f.level=Math.max(1,Math.min(20,Number(v(`f.${i}.level`)??f.level)||3));
+        if(f.kind==="choice"){f.name=v(`f.${i}.name`)??f.name;f.count=Math.max(1,Number(v(`f.${i}.count`)??f.count)||1);f.options.forEach((o,j)=>one(o,`f.${i}.o.${j}`));}
+        else one(f,`f.${i}`);
+      });
     }
     this.describe.text=v("describeText")??this.describe.text;
     b.currentTier=Number(v("currentTier")??b.currentTier)||1;
@@ -822,7 +920,11 @@ class ItemBuilder5e extends ApplicationV2 {
   _tip(text){return `<span class="tip" title="${esc(text)}"><i class="fa-solid fa-circle-info"></i></span>`}
 
   _html() {
-    const tabs=[["basics","Basics","fa-tag"],["components","Components","fa-puzzle-piece"],["progression","Progression","fa-arrow-trend-up"],["description","Description","fa-align-left"]];
+    const origin=["species","subclass"].includes(this.builderData.category);
+    const tabs=origin
+      ?[["basics","Basics","fa-tag"],["features",this.builderData.category==="species"?"Traits":"Features","fa-list-check"],["components","Components","fa-puzzle-piece"],["description","Description","fa-align-left"]]
+      :[["basics","Basics","fa-tag"],["components","Components","fa-puzzle-piece"],["progression","Progression","fa-arrow-trend-up"],["description","Description","fa-align-left"]];
+    if(!tabs.some(t=>t[0]===this.activeTab))this.activeTab="basics";
     return `
       <header class="top"><div><h1><i class="fa-solid fa-hammer"></i> Item Builder 5e <small>v${MODULE_VERSION}</small></h1><p>${this.editItem ? `Editing: <strong>${esc(this.editItem.name)}</strong>` : "Choose normal D&D5e items and spells; the builder handles the Foundry data."}</p></div>
         <div class="ib50-top-actions">
@@ -833,13 +935,14 @@ class ItemBuilder5e extends ApplicationV2 {
         </div></header>
       <nav class="tabs">${tabs.map(([id,l,i])=>`<button type="button" data-tab="${id}" class="${this.activeTab===id?"active":""}"><i class="fa-solid ${i}"></i>${l}</button>`).join("")}</nav>
       <main class="body"><section>${this._tab()}</section><aside><h2>Preview</h2><div data-preview class="preview"></div>
-      <div class="help"><strong>Progressing a growing item</strong><p>After creation, open the item's sheet. At the top you will see an <b>Item Builder Tier</b> button showing its current tier. Click it, choose the new tier, and click <b>Apply</b>. The module enables the components unlocked at that tier.</p></div></aside></main>
+      <div class="help" ${["species","subclass"].includes(this.builderData.category)?"hidden":""}><strong>Progressing a growing item</strong><p>After creation, open the item's sheet. At the top you will see an <b>Item Builder Tier</b> button showing its current tier. Click it, choose the new tier, and click <b>Apply</b>. The module enables the components unlocked at that tier.</p></div></aside></main>
       <footer><button type="button" data-create class="primary"><i class="fa-solid fa-hammer"></i> ${this.editItem ? "Save Changes" : "Create Item"}</button></footer>`;
   }
 
   _tab(){
     if(this.activeTab==="basics")return this._basics();
     if(this.activeTab==="components")return this._components();
+    if(this.activeTab==="features")return this._featuresTab();
     if(this.activeTab==="progression")return this._progression();
     return `<h2>Description</h2><label>Item Description<textarea name="description" rows="18">${esc(this.builderData.description)}</textarea></label>
       <div class="callout"><i class="fa-solid fa-list-check"></i><div><strong>Item Properties are added automatically.</strong> Below your text, the item's description lists what it does at its current tier, such as "+1 bonus to attack and damage rolls" or "You can cast Misty Step". Locked tiers are not listed; when you tier the item up, the new properties appear. The list is not shown in chat cards.</div></div>`;
@@ -874,6 +977,8 @@ class ItemBuilder5e extends ApplicationV2 {
             <option value="consumable" ${b.category==="consumable"?"selected":""}>Consumable</option>
             <option value="feat" ${b.category==="feat"?"selected":""}>Feat / Feature</option>
             <option value="background" ${b.category==="background"?"selected":""}>Background</option>
+            <option value="species" ${b.category==="species"?"selected":""}>Species</option>
+            <option value="subclass" ${b.category==="subclass"?"selected":""}>Subclass</option>
           </select>
         </label>
 
@@ -914,7 +1019,7 @@ class ItemBuilder5e extends ApplicationV2 {
 
         ${b.category==="weapon"?this._weaponDamageFields():""}
 
-        ${b.category==="background"?this._backgroundFields():b.category==="feat"
+        ${b.category==="background"?this._backgroundFields():b.category==="species"?this._speciesFields():b.category==="subclass"?this._subclassFields():b.category==="feat"
           ? `<label>Required Level ${this._tip("The minimum character level required to select this feat. Leave blank for no level requirement.")}<input type="number" min="1" max="20" name="levelRequirement" value="${esc(b.levelRequirement)}" placeholder="No level requirement"></label>
              <label>Required Ability ${this._tip("Optional ability-score prerequisite, such as Strength 13 for Great Weapon Master.")}<select name="requirementAbility"><option value="">No ability requirement</option>${abilityOptions(b.requirementAbility)}</select></label>
              <label>Minimum Ability Score<input type="number" min="1" max="30" name="requirementScore" value="${esc(b.requirementScore)}" placeholder="13" ${b.requirementAbility?"":"disabled"}></label>`
@@ -924,7 +1029,72 @@ class ItemBuilder5e extends ApplicationV2 {
       </div>
       ${b.category==="background"?`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Built like D&amp;D5e's 2024 backgrounds.</strong> When the background is dropped on a character, D&amp;D5e asks for the ability increases and languages, and adds the proficiencies and the Origin feat. Starting equipment can be added on the background's own sheet. The background is also copied to the ${esc(FEAT_PACK_LABEL)} compendium so players can find it.</div></div>`:""}
       ${b.startFrom?.uuid&&b.startFrom.uuid===b.baseUuid?`<div class="callout"><i class="fa-solid fa-copy"></i><div><strong>Started from ${esc(b.startFrom.name)}.</strong> A copy is made when you save; the original is not changed.${b.startFrom.log?.length?`<ul>${b.startFrom.log.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`:" No changes."}${b.startFrom.problems?.length?`<p><strong>Check:</strong></p><ul>${b.startFrom.problems.map(l=>`<li>${esc(l)}</li>`).join("")}</ul>`:""}</div></div>`:""}
-      ${["feat","background"].includes(b.category)?"":`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Base Item matters.</strong> Choosing Longsword, Plate, Shield, Arcane Focus, etc. copies the actual native D&D5e item first. Item Builder then adds your custom effects, spells, rules, and progression.</div></div>`}`;
+      ${b.category==="species"?`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Built like D&amp;D5e's 2024 species.</strong> Its creature type, speeds and senses are the species' own; its traits are separate features, granted (and chosen, for “choose one” traits such as a lineage) when the species is dropped on a character. Write its traits on the <b>Traits</b> tab, or paste the whole species into Describe It there. It is also copied to the ${esc(FEAT_PACK_LABEL)} compendium with its traits, so players can pick it.</div></div>`:""}
+      ${b.category==="subclass"?`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Built like D&amp;D5e's 2024 subclasses.</strong> D&amp;D5e offers it when its class reaches the subclass level, then adds each feature (and asks for any choices) as the character levels up. Write its features on the <b>Features</b> tab, or paste the whole subclass into Describe It there. Numbers that grow with level go in <b>Scale Values</b> below; use them in a feature's formulas as <code>@scale.${esc(slug(b.name)||"subclass")}.name</code>. It is also copied to the ${esc(FEAT_PACK_LABEL)} compendium with its features.</div></div>`:""}
+      ${["feat","background","species","subclass"].includes(b.category)?"":`<div class="callout"><i class="fa-solid fa-circle-info"></i><div><strong>Base Item matters.</strong> Choosing Longsword, Plate, Shield, Arcane Focus, etc. copies the actual native D&D5e item first. Item Builder then adds your custom effects, spells, rules, and progression.</div></div>`}`;
+  }
+
+  _speciesFields(){
+    const sp=speciesSettings(this.builderData.species);
+    const types=Object.fromEntries(Object.entries(cfg("creatureTypes",{})).map(([k,v])=>[k,loc(v,k)]));
+    const sizes=cfg("actorSizes",{});
+    const cap=k=>k[0].toUpperCase()+k.slice(1);
+    return `<label>Creature Type<select name="sp.type">${selectOptions(types,sp.creatureType,false)}</select></label>
+      <label>Subtype ${this._tip("Optional, such as “elf” or “goblinoid”.")}<input name="sp.subtype" value="${esc(sp.subtype)}"></label>
+      <fieldset class="ib324-abilities"><legend>Size ${this._tip("Tick more than one to let the player choose (Medium or Small, as for Humans).")}</legend>${ORIGIN_SIZES.filter(k=>sizes[k]||["sm","med"].includes(k)).map(k=>`<label><input type="checkbox" name="sp.size.${k}" ${sp.sizes.includes(k)?"checked":""}> ${esc(loc(sizes[k],k))}</label>`).join("")}</fieldset>
+      <label>Size Description ${this._tip("Shown when the player picks the size, such as “Medium (about 4–7 feet tall) or Small (about 2–4 feet tall)”.")}<input name="sp.sizeHint" value="${esc(sp.sizeHint)}" placeholder="Medium (about 4–7 feet tall)"></label>
+      <fieldset class="ib160-nums"><legend>Speed (feet)</legend>${SPEED_KEYS.map(k=>`<label>${cap(k)}<input type="number" min="0" step="5" name="sp.speed.${k}" value="${esc(sp.speeds[k])}" placeholder="—"></label>`).join("")}<label class="check"><input type="checkbox" name="sp.hover" ${sp.hover?"checked":""}> Hover</label></fieldset>
+      <fieldset class="ib160-nums"><legend>Senses (feet)</legend>${SENSE_KEYS.map(k=>`<label>${cap(k)}<input type="number" min="0" step="5" name="sp.sense.${k}" value="${esc(sp.senses[k])}" placeholder="—"></label>`).join("")}</fieldset>`;
+  }
+
+  _subclassFields(){
+    const sc=subclassSettings(this.builderData.subclass);
+    const classes=Object.fromEntries((this.catalog.classes??[]).map(c=>[c.identifier,c.name]));
+    if(sc.classIdentifier&&!classes[sc.classIdentifier])classes[sc.classIdentifier]=sc.classIdentifier;
+    const spells=this.catalog.spells??[];
+    const nameOf=u=>spells.find(x=>x.uuid===u)?.name??resolveUuidSync(u)?.name??"Unknown spell";
+    return `<label>Class ${this._tip("The class this subclass belongs to. D&D5e offers it when that class reaches its subclass level.")}<select name="sc.class" data-searchable="Search classes…"><option value="">Choose a class…</option>${selectOptions(classes,sc.classIdentifier,false)}</select></label>
+      <label>Spellcasting ${this._tip("Only for subclasses that add spellcasting to a class without it, such as the Eldritch Knight (one-third caster).")}<select name="sc.progression">${selectOptions(CASTER_PROGRESSIONS,sc.spellcasting.progression,false)}</select></label>
+      ${sc.spellcasting.progression!=="none"?`<label>Spellcasting Ability<select name="sc.ability"><option value="">—</option>${abilityOptions(sc.spellcasting.ability)}</select></label>`:""}
+      <div class="ib160-block wide"><div class="ib311-label">Scale Values ${this._tip("Numbers or dice that grow with the character's level, such as a Superiority Die (3: d8, 10: d10, 18: d12). Features use them in formulas as @scale.<subclass>.<identifier>.")}</div>
+        ${sc.scales.map((x,i)=>`<div class="ib160-scale"><input name="sc.scale.${i}.title" value="${esc(x.title)}" placeholder="Superiority Die"><select name="sc.scale.${i}.type">${selectOptions(SCALE_TYPES,x.type,false)}</select><input name="sc.scale.${i}.values" value="${esc(scaleText(x.values))}" placeholder="${x.type==="dice"?"3: d8, 10: d10, 18: d12":x.type==="distance"?"3: 30, 10: 60":"3: 4, 7: 5, 15: 6"}"><input name="sc.scale.${i}.identifier" value="${esc(x.identifier)}" placeholder="${esc(slug(x.title)||"identifier")}" title="Identifier used in formulas"><button type="button" data-scale-remove="${i}" title="Remove"><i class="fa-solid fa-trash"></i></button></div>`).join("")}
+        <button type="button" data-scale-add><i class="fa-solid fa-plus"></i> Add a Scale Value</button></div>
+      <div class="ib160-block wide"><div class="ib311-label">Always-Prepared Spells ${this._tip("Spells the subclass always has prepared from a class level on, such as Domain or Oath spells. They don't count against the number of spells prepared.")}</div>
+        ${sc.spells.map((x,i)=>`<div class="ib160-spells"><label>From level<input type="number" min="1" max="20" name="sc.spells.${i}.level" value="${esc(x.level)}"></label>
+          <div class="ib95-pool">${x.uuids.length?`<ul>${x.uuids.map(u=>`<li>${esc(nameOf(u))} <button type="button" data-spell-remove="${i}|${esc(u)}" title="Remove"><i class="fa-solid fa-xmark"></i></button></li>`).join("")}</ul>`:""}
+          <select name="sc.spells.${i}.add" data-searchable="Add a spell…"><option value="">Add a spell…</option>${spells.filter(sp=>!x.uuids.includes(sp.uuid)).map(sp=>`<option value="${esc(sp.uuid)}">${esc(sp.name)}</option>`).join("")}</select></div>
+          <button type="button" data-spells-remove="${i}" title="Remove this level"><i class="fa-solid fa-trash"></i></button></div>`).join("")}
+        <button type="button" data-spells-add><i class="fa-solid fa-plus"></i> Add Spells at a Level</button></div>`;
+  }
+
+  /** The Traits (species) or Features (subclass) tab: Describe It, then one card per feature or choice. */
+  _featuresTab(){
+    const b=this.builderData, kind=b.category==="subclass"?"subclass":"species";
+    const rows=featureSettings(b.features,{kind});
+    const noun=kind==="species"?"trait":"feature";
+    const list=(this.catalog.features??[]);
+    const opts=sel=>{
+      const own=kind==="species"?"race":"class";
+      const group=(label,arr)=>arr.length?`<optgroup label="${esc(label)}">${arr.map(f=>`<option value="${esc(f.uuid)}" ${f.uuid===sel?"selected":""}>${esc(f.name)} — ${esc(f.source??"")}</option>`).join("")}</optgroup>`:"";
+      const extra=sel&&!list.some(f=>f.uuid===sel)?`<option value="${esc(sel)}" selected>${esc(resolveUuidSync(sel)?.name??"Current selection")}</option>`:"";
+      return `<option value="">Write it here</option>${extra}${group(kind==="species"?"Species traits":"Class features",list.filter(f=>f.kind===own))}${group(kind==="species"?"Class features":"Species traits",list.filter(f=>f.kind!==own))}${group("Feats",(this.catalog.feats??[]))}`;
+    };
+    const levelSel=(name,lvl)=>kind==="subclass"?`<label class="ib160-level">Level<input type="number" min="1" max="20" name="${name}" value="${esc(lvl)}"></label>`:"";
+    const body=(f,p)=>{
+      const made=f.madeUuid&&!f.uuid?`<p class="hint"><i class="fa-solid fa-circle-check"></i> Built as its own ${noun} item${resolveUuidSync(f.madeUuid)?"":" (it was deleted; it will be made again)"}. Changing the name or text here rebuilds it when you save.</p>`:"";
+      return `<label>Use an Existing ${kind==="species"?"Trait":"Feature"} ${this._tip("Leave on “Write it here” to write the rules text below: Item Builder builds it as its own feature item, reading the text with Describe It so its rules work. Or pick a trait, class feature or feat that already exists.")}<select name="${p}.uuid" data-searchable="Search features…" data-feature-pick>${opts(f.uuid)}</select></label>
+        ${f.uuid?"":`<label>Rules Text<textarea name="${p}.text" rows="3" placeholder="${kind==="species"?"You have Resistance to Poison damage. You also have Advantage on saving throws you make to avoid or end the Poisoned condition.":"Your attack rolls with weapons can score a Critical Hit on a roll of 19 or 20 on the d20."}">${esc(f.text)}</textarea></label>${made}`}`;
+    };
+    const cards=rows.map((f,i)=>f.kind==="choice"
+      ?`<div class="ib160-card choice"><div class="ib160-head"><span class="ib160-tag">Choice</span>${levelSel(`f.${i}.level`,f.level)}<input name="f.${i}.name" value="${esc(f.name)}" placeholder="${kind==="species"?"Elven Lineage":"Hunter's Prey"}"><label class="ib160-count">Choose<input type="number" min="1" max="10" name="f.${i}.count" value="${esc(f.count)}"></label><button type="button" data-feature-remove="${i}" title="Remove"><i class="fa-solid fa-trash"></i></button></div>
+          <p class="hint">The player chooses ${f.count} of these options when they get this ${kind==="species"?"species":"level"}.</p>
+          ${f.options.map((o,j)=>`<div class="ib160-option"><div class="ib160-head"><span class="ib160-tag">Option ${j+1}</span><input name="f.${i}.o.${j}.name" value="${esc(o.name)}" placeholder="Option name"><button type="button" data-feature-remove="${i}.${j}" title="Remove option"><i class="fa-solid fa-xmark"></i></button></div>${body(o,`f.${i}.o.${j}`)}</div>`).join("")}
+          <button type="button" data-option-add="${i}"><i class="fa-solid fa-plus"></i> Add an Option</button></div>`
+      :`<div class="ib160-card"><div class="ib160-head"><span class="ib160-tag">${kind==="species"?"Trait":"Feature"}</span>${levelSel(`f.${i}.level`,f.level)}<input name="f.${i}.name" value="${esc(f.name)}" placeholder="${kind==="species"?"Dwarven Resilience":"Improved Critical"}"><button type="button" data-feature-remove="${i}" title="Remove"><i class="fa-solid fa-trash"></i></button></div>${body(f,`f.${i}`)}</div>`).join("");
+    return `<div class="section-head"><div><h2>${kind==="species"?"Traits":"Features"}</h2><p>${kind==="species"?"What every member of the species gets, and any “choose one” trait such as a lineage.":"What the subclass gives at each level, and any “choose one” feature."}</p></div></div>
+      ${this._describePanel()}
+      <div class="ib160-features" data-features>${cards||`<p class="hint">No ${noun}s yet. Add one below, or paste the whole ${kind} into Describe It above.</p>`}</div>
+      <div class="ib94-actions"><button type="button" data-feature-add="feature"><i class="fa-solid fa-plus"></i> Add a ${kind==="species"?"Trait":"Feature"}</button><button type="button" data-feature-add="choice"><i class="fa-solid fa-list-ul"></i> Add a Choice</button></div>`;
   }
 
   _backgroundFields(){
@@ -1000,6 +1170,21 @@ class ItemBuilder5e extends ApplicationV2 {
   }
 
   /** Everything the description reader needs to know about this world. */
+  /** Describe It for a species or subclass: its own fields, and each trait / feature with what its rules will do. */
+  _readOrigin(text){
+    const ctx=this._describeContext();
+    const summarize=t=>{
+      try{
+        const r=parseDescription(t,{...ctx,category:"feat"});
+        const labels=r.findings.filter(f=>f.component&&!["reference"].includes(f.component.type)).map(f=>f.label);
+        const out=labels.slice(0,3).join("; ")+(labels.length>3?` and ${labels.length-3} more`:"");
+        return out.length>140?`${out.slice(0,137)}…`:out;
+      }catch{return "";}
+    };
+    if(this.builderData.category==="species")return parseSpecies(text,{creatureTypes:cfg("creatureTypes",{}),summarize});
+    return parseSubclass(text,{classes:this.catalog.classes??[],spells:this.catalog.spells??[],summarize});
+  }
+
   /** Single tools (no "Any …" groups), keyed by D&D5e's tool id: { id: "thief", label: "Thieves' Tools" }. */
   _toolList(){
     return (this.catalog.tools??[]).filter(t=>!String(t.key).endsWith(":*")).map(t=>({id:String(t.key).split(":").pop(),label:t.label}))
@@ -1155,7 +1340,7 @@ class ItemBuilder5e extends ApplicationV2 {
     const results=r?`<div class="ib94-results">
       ${r.findings.length?`<h4>Found ${r.findings.length} thing${r.findings.length>1?"s":""} — untick anything you don't want</h4>
       <ul>${r.findings.map((f,i)=>`<li><label title="${esc(f.sentence)}"><input type="checkbox" name="describe.pick.${i}" checked>
-        <span class="ib94-kind">${f.start?"Start From":f.edit?"Change":f.component?"Component":"Basics"}</span>${f.tier>1?`<span class="ib94-tier">${esc(tierName(f.tier))}</span>`:""} ${esc(f.label)}</label></li>`).join("")}</ul>`:""}
+        <span class="ib94-kind">${f.start?"Start From":f.edit?"Change":f.component?"Component":f.origin?.feature?(b.category==="species"?"Trait":"Feature"):f.origin?.spells?"Spells":"Basics"}</span>${f.tier>1?`<span class="ib94-tier">${esc(tierName(f.tier))}</span>`:""} ${esc(f.label)}</label></li>`).join("")}</ul>`:""}
       ${r.leftovers.length&&r.start?`<h4>Not understood (left out)</h4><ul class="ib94-left">${r.leftovers.map(l=>`<li>${esc(l.text)}</li>`).join("")}</ul>
         <p class="hint">Item Builder couldn't work out what these should change. Try wording like “change the battleaxe to a greataxe”, “remove the ram”, “deals cold damage instead of fire”, “the save DC is 19”, or “add resistance to fire damage”.</p>`:""}
       ${r.leftovers.length&&!r.start?`<h4>Not turned into rules</h4><ul class="ib94-left">${r.leftovers.map(l=>`<li>${esc(l.text)}</li>`).join("")}</ul>
@@ -1163,9 +1348,16 @@ class ItemBuilder5e extends ApplicationV2 {
         <p class="hint">Anything here that is a rule can be added by hand (Rules Text, or the matching component).</p>`:""}
       <div class="ib94-actions"><button type="button" data-describe-apply class="primary"><i class="fa-solid fa-plus"></i> Add Selected</button><button type="button" data-describe-clear><i class="fa-solid fa-xmark"></i> Discard</button></div>
     </div>`:"";
-    return `<details class="ib94-describe" ${d.open||r?"open":""}><summary><i class="fa-solid fa-feather-pointed"></i> Describe It <span class="muted">— write the item in plain English and Item Builder suggests the components</span></summary>
-      <p class="hint">Describe it the way a rulebook would, one rule per sentence. Start a line with a tier name (“${esc(tierName(2))}:”) to put what follows at that tier. Nothing is added until you review the suggestions and click <b>Add Selected</b>.</p>
-      <textarea name="describeText" rows="5" placeholder="Weapon (longsword), rare (requires attunement)&#10;You gain a +1 bonus to attack and damage rolls made with this magic weapon. It sheds bright light in a 20-foot radius and dim light for an additional 20 feet.&#10;${esc(tierName(2))}: You can cast Misty Step once per long rest. You have resistance to fire damage.">${esc(d.text)}</textarea>
+    const origin=b.category==="species"?"species":b.category==="subclass"?"subclass":"";
+    const hint=origin==="species"?"Paste the species the way the rules print it: Creature Type, Size and Speed lines, then each trait on its own line as “Trait Name. What it does.” Each trait becomes its own feature, and its rules are read the same way as an item's. Nothing is added until you click <b>Add Selected</b>."
+      :origin==="subclass"?"Paste the subclass the way the rules print it: “Fighter Subclass: Champion”, then each feature as “Level 3: Feature Name” followed by what it does. A table of spells by level (“3 | Aid, Bless”) becomes always-prepared spells. Each feature becomes its own feature item, and its rules are read the same way as an item's. Nothing is added until you click <b>Add Selected</b>."
+      :`Describe it the way a rulebook would, one rule per sentence. Start a line with a tier name (“${esc(tierName(2))}:”) to put what follows at that tier. Nothing is added until you review the suggestions and click <b>Add Selected</b>.`;
+    const placeholder=origin==="species"?"Creature Type: Humanoid&#10;Size: Medium (about 4–5 feet tall)&#10;Speed: 30 feet&#10;As a Dwarf, you have these special traits.&#10;Darkvision. You have Darkvision with a range of 120 feet.&#10;Dwarven Resilience. You have Resistance to Poison damage. You also have Advantage on saving throws you make to avoid or end the Poisoned condition."
+      :origin==="subclass"?"Fighter Subclass: Champion&#10;Level 3: Improved Critical&#10;Your attack rolls with weapons and Unarmed Strikes can score a Critical Hit on a roll of 19 or 20 on the d20.&#10;Level 3: Remarkable Athlete&#10;You have Advantage on Initiative rolls and Strength (Athletics) checks."
+      :`Weapon (longsword), rare (requires attunement)&#10;You gain a +1 bonus to attack and damage rolls made with this magic weapon. It sheds bright light in a 20-foot radius and dim light for an additional 20 feet.&#10;${esc(tierName(2))}: You can cast Misty Step once per long rest. You have resistance to fire damage.`;
+    return `<details class="ib94-describe" ${d.open||r||origin?"open":""}><summary><i class="fa-solid fa-feather-pointed"></i> Describe It <span class="muted">— ${origin?`paste the ${origin} and Item Builder fills in the ${origin==="species"?"traits":"features"}`:"write the item in plain English and Item Builder suggests the components"}</span></summary>
+      <p class="hint">${hint}</p>
+      <textarea name="describeText" rows="${origin?8:5}" placeholder="${placeholder}">${esc(d.text)}</textarea>
       <div class="ib94-actions"><button type="button" data-describe-read><i class="fa-solid fa-wand-magic-sparkles"></i> Read Description</button></div>
       ${results}
     </details>`;
@@ -1186,7 +1378,32 @@ class ItemBuilder5e extends ApplicationV2 {
       if(last.activityEdits?.length)b.activityEdits=(b.activityEdits??[]).filter(e=>!last.activityEdits.includes(e._describeId));
       if(last.descText&&b.description?.includes(last.descText))b.description=b.description.replace(last.descText,"").replace(/\n{3,}/g,"\n\n").trim();
     }
-    const run=b.describeRun={components:[],activityEdits:[],descText:""};
+    if(last?.features?.length)b.features=(b.features??[]).filter(f=>!last.features.includes(f.id));
+    if(last?.spells?.length&&b.subclass)b.subclass.spells=(b.subclass.spells??[]).filter(x=>!last.spells.includes(x.id));
+    const run=b.describeRun={components:[],activityEdits:[],descText:"",features:[],spells:[]};
+    // A species or subclass: its own fields, and each trait / feature as a row on the Traits / Features tab.
+    for(const f of picked.filter(f=>f.origin)){
+      const o=f.origin; basics++;
+      if(o.name)b.name=o.name;
+      if(o.species){
+        const sp=b.species=speciesSettings(b.species);
+        for(const k of ["creatureType","subtype","sizeHint"])if(o.species[k]!==undefined)sp[k]=o.species[k];
+        if(o.species.sizes)sp.sizes=o.species.sizes;
+        Object.assign(sp.speeds,o.species.speeds??{});Object.assign(sp.senses,o.species.senses??{});
+      }
+      if(o.subclass){const sc=b.subclass=subclassSettings(b.subclass);if(o.subclass.classIdentifier)sc.classIdentifier=o.subclass.classIdentifier;}
+      if(o.description){b.description=[b.description?.trim(),o.description].filter(Boolean).join("\n\n");run.descText=o.description;}
+      if(o.feature){
+        const kind=b.category==="subclass"?"subclass":"species";
+        const row=featureSettings([{kind:"feature",level:o.feature.level??0,name:o.feature.name,text:o.feature.text}],{kind})[0];
+        b.features=[...featureSettings(b.features,{kind}),row];run.features.push(row.id);
+      }
+      if(o.spells){
+        const sc=b.subclass=subclassSettings(b.subclass);
+        const row={id:originRid(),level:o.spells.level,uuids:[...o.spells.uuids]};
+        sc.spells.push(row);run.spells.push(row.id);
+      }
+    }
     // "Make the Rod of Lordly Might, but …": load that item, apply the ticked changes to a copy, and start from it.
     const startPick=picked.find(f=>f.start);
     if(startPick){
@@ -1242,7 +1459,7 @@ class ItemBuilder5e extends ApplicationV2 {
     }
     // A base weapon set just now: load its damage first, so untyped extra damage can use its type.
     try{ await this._syncWeaponDamageFromBase(); }catch{ /* keep current damage */ }
-    const activation=["feat","background"].includes(b.category)?"always":b.attunement==="required"?"attuned":"equipped";
+    const activation=["feat","background","species","subclass"].includes(b.category)?"always":b.attunement==="required"?"attuned":"equipped";
     for(const f of picked.filter(f=>f.component)){
       const {type,...fields}=foundry.utils.deepClone(f.component);
       while(b.tiers.length<f.tier)b.tiers.push({id:rid(),name:`Tier ${b.tiers.length+1}`});
@@ -1283,8 +1500,9 @@ class ItemBuilder5e extends ApplicationV2 {
 
   _components(){
     const btn=(type,icon,label)=>`<button type="button" data-add-component="${type}"><i class="fa-solid ${icon}"></i><span>${label}</span></button>`;
+    const origin=["species","subclass"].includes(this.builderData.category);
     return `<div class="section-head"><div><h2>Components</h2><p>Add mechanics without touching UUIDs, data paths, or Active Effect keys.</p></div></div>
-      ${this._describePanel()}
+      ${origin?`<div class="callout"><i class="fa-solid fa-circle-info"></i><div>Components here go on the ${esc(this.builderData.category)} item itself. Most rules belong in its ${this.builderData.category==="species"?"traits":"features"} instead (the <b>${this.builderData.category==="species"?"Traits":"Features"}</b> tab), where players see them on their character sheet.</div></div>`:this._describePanel()}
       <div class="ib90-add">
         <div class="ib90-group"><h4>Character Traits</h4><div class="ib90-buttons">
           ${btn("movement","fa-person-running","Movement")}${btn("sense","fa-eye","Senses")}${btn("ability","fa-dumbbell","Ability Score")}${btn("skill","fa-graduation-cap","Skill")}${btn("tool","fa-screwdriver-wrench","Tool")}${btn("fightingStyle","fa-hand-fist","Fighting Style")}${btn("grantFeat","fa-medal","Feat")}${btn("initiative","fa-stopwatch","Initiative")}${this.builderData.category==="feat"?btn("halfAsi","fa-arrow-up-1-9","2024 Half-ASI"):""}
@@ -1584,7 +1802,7 @@ class ItemBuilder5e extends ApplicationV2 {
     return `<div class="section-head"><div><h2>Progression</h2><p>Create Dormant/Awakened/Exalted items or any other tier structure.</p></div><button type="button" data-add-tier><i class="fa-solid fa-plus"></i> Add Tier</button></div>
       <div class="callout progression"><i class="fa-solid fa-hand-pointer"></i><div><strong>How to progress the item manually:</strong><br>1. Create the item.<br>2. Open that item's sheet.<br>3. Click the <b>Item Builder Tier</b> button at the top of the sheet.<br>4. Choose the new tier.<br>5. Click <b>Apply</b>.<br><br>Any components whose <b>Begins at</b> tier has now been reached will activate.</div></div>
       <div class="tier-list">${b.tiers.map((t,i)=>`<div class="ib91-tier"><div class="tier-row"><span>${i+1}</span><input name="tier.${i}.name" value="${esc(t.name)}"><button type="button" data-remove-tier="${i}" title="Remove tier"><i class="fa-solid fa-trash"></i></button></div>
-        ${["feat","background"].includes(b.category)?"":`<label class="ib93-rarity">${i===0?`Rarity <span class="muted">${esc(loc(cfg("itemRarity",cfg("rarities",{}))[b.rarity],b.rarity)||"none")} (set on Basics)</span>`:`Rarity at this tier ${this._tip("Raises the item's rarity when it reaches this tier. No change keeps the rarity from the tier before.")}<select name="tier.${i}.rarity"><option value="">No change</option>${selectOptions(cfg("itemRarity",cfg("rarities",{})),t.rarity??"",false)}</select>`}</label>`}
+        ${["feat","background","species","subclass"].includes(b.category)?"":`<label class="ib93-rarity">${i===0?`Rarity <span class="muted">${esc(loc(cfg("itemRarity",cfg("rarities",{}))[b.rarity],b.rarity)||"none")} (set on Basics)</span>`:`Rarity at this tier ${this._tip("Raises the item's rarity when it reaches this tier. No change keeps the rarity from the tier before.")}<select name="tier.${i}.rarity"><option value="">No change</option>${selectOptions(cfg("itemRarity",cfg("rarities",{})),t.rarity??"",false)}</select>`}</label>`}
         <label class="ib91-note"><i class="fa-solid fa-eye-slash"></i> ${i===0?"Starting state":"How it reaches this tier"} <span class="muted">(GM only)</span><textarea name="tier.${i}.gmNote" rows="2" placeholder="${i===0?"e.g. Found dormant in the lich's vault; the wielder doesn't know its true name.":"e.g. Awakens when the wielder lands the killing blow on a dragon."}">${esc(t.gmNote??"")}</textarea></label></div>`).join("")}</div>
       <label class="ib91-note"><i class="fa-solid fa-eye-slash"></i> Progression Notes <span class="muted">(GM only)</span> ${this._tip("Your own reminders about how this item grows. Shown only to GMs: here and in the tier window on the item sheet. Players never see it.")}
         <textarea name="progressionNotes" rows="4" placeholder="e.g. Ties to Kaelen's backstory. Reveal the second tier's name only after the temple session.">${esc(b.progressionNotes??"")}</textarea></label>
@@ -1623,8 +1841,21 @@ class ItemBuilder5e extends ApplicationV2 {
     const b=this.builderData,base=this._baseList().find(x=>x.uuid===b.baseUuid)??(b.startFrom?.uuid&&b.startFrom.uuid===b.baseUuid?{name:b.startFrom.name}:null);
     const enh=Number(b.enhancementBonus)||0;const baseLabel=base?`${base.name}${enh?` +${enh}`:""}`:"";
     const wd=b.weaponDamage;const dmg=b.category==="weapon"&&wd?.number&&wd?.denomination?`<p><strong>Damage:</strong> ${esc(wd.number)}d${esc(wd.denomination)}${enh?` + ${enh}`:""} ${esc(loc(cfg("damageTypes",{})[wd.type],wd.type))}${wd.versatile?` (versatile ${esc(wd.versatileNumber||wd.number)}d${esc(wd.versatileDenomination||"↑")})`:""}</p>`:"";
-    const bgInfo=b.category==="background"?this._backgroundPreview():"";
-    p.innerHTML=`<h3>${esc(b.name)}</h3>${bgInfo}<p class="muted">${esc(b.category)}${baseLabel?` • base: ${esc(baseLabel)}`:""} • ${esc(b.tiers[b.currentTier-1]?.name??"Tier 1")}</p>${dmg}${b.components.length?b.components.map(c=>`<p>${this._previewText(c)}</p>`).join(""):"<p>No components yet.</p>"}`;
+    const bgInfo=b.category==="background"?this._backgroundPreview():["species","subclass"].includes(b.category)?this._originPreview():"";
+    const origin=["species","subclass"].includes(b.category);
+    p.innerHTML=`<h3>${esc(b.name)}</h3>${bgInfo}<p class="muted">${esc(b.category)}${baseLabel?` • base: ${esc(baseLabel)}`:""}${origin?"":` • ${esc(b.tiers[b.currentTier-1]?.name??"Tier 1")}`}</p>${dmg}${b.components.length?b.components.map(c=>`<p>${this._previewText(c)}</p>`).join(""):origin?"":"<p>No components yet.</p>"}`;
+  }
+
+  _originPreview(){
+    const b=this.builderData, kind=b.category==="subclass"?"subclass":"species";
+    const sizes=cfg("actorSizes",{}), types=cfg("creatureTypes",{});
+    const spells=this.catalog.spells??[];
+    const name=f=>f.name||resolveUuidSync(featureUuid(f))?.name||(this.catalog.features??[]).find(x=>x.uuid===featureUuid(f))?.name||"";
+    const rows=featureSettings(b.features,{kind}).map(f=>f.kind==="choice"?{...f,options:f.options.map(o=>({...o,name:name(o)}))}:{...f,name:name(f)});
+    const lines=originLines(kind,{species:b.species,subclass:b.subclass,features:rows,label:{
+      size:k=>loc(sizes[k],k), type:k=>loc(types[k],k), ability:k=>loc(cfg("abilities",{})[k],k),
+      cls:k=>(this.catalog.classes??[]).find(c=>c.identifier===k)?.name??k, spell:u=>spells.find(x=>x.uuid===u)?.name??"?"}});
+    return lines.map(l=>`<p>${esc(l).replace(/^([^:]+):/,"<strong>$1:</strong>").replace("{subclass}",esc(slug(b.name)||"subclass"))}</p>`).join("");
   }
 
   _backgroundPreview(){
@@ -1738,7 +1969,7 @@ class ItemBuilder5e extends ApplicationV2 {
   _nativeItemType(){
     const b=this.builderData;
     if(this.editItem)return this.editItem.type;
-    return b.category==="weapon"?"weapon":["armor","focus","equipment"].includes(b.category)?"equipment":b.category;
+    return b.category==="weapon"?"weapon":["armor","focus","equipment"].includes(b.category)?"equipment":b.category==="species"?"race":b.category;
   }
 
   async _createSpellActivity(item,c){
@@ -1750,7 +1981,76 @@ class ItemBuilder5e extends ApplicationV2 {
     if(!publishesToPack(item))return;
     const copy=await publishFeat(item);
     featCatalog.refresh();
-    if(copy)ui.notifications.info(`Item Builder: "${item.name}" is in the ${FEAT_PACK_LABEL} compendium, where players can pick it.`);
+    if(copy&&!this.headless)ui.notifications.info(`Item Builder: "${item.name}" is in the ${FEAT_PACK_LABEL} compendium, where players can pick it.`);
+  }
+
+  /** Where this D&D5e keeps a species' speeds and senses (6.x: movement.speeds / senses.ranges). */
+  _speciesPaths(){
+    const schema=CONFIG.Item?.dataModels?.race?.schema;
+    const has=p=>{try{return !!schema?.getField?.(p);}catch{return false;}};
+    return schema?{speeds:has("movement.speeds"),ranges:has("senses.ranges")}:{speeds:isDnd5e6(),ranges:isDnd5e6()};
+  }
+
+  /**
+   * The uuid a species or subclass grants: a feature Item Builder copied to the Character Options compendium is
+   * granted from there, so players (who can't see the GM's Items directory) get it too.
+   */
+  _grantUuid(uuid){
+    const m=String(uuid).match(/^Item\.([A-Za-z0-9]{16})$/);
+    if(!m)return uuid;
+    const item=game.items?.get(m[1]);
+    const pack=game.packs?.get(packCollection());
+    if(item&&publishesToPack(item)&&pack?.index?.has?.(item.id))return `Compendium.${pack.collection}.Item.${item.id}`;
+    return uuid;
+  }
+
+  /** The Items-directory folder a species' traits or a subclass's features are kept in. */
+  async _featureFolder(owner){
+    const name=`${owner} ${this.builderData.category==="species"?"Traits":"Features"}`;
+    const Folder=CONFIG.Folder?.documentClass;
+    const existing=game.folders?.find(f=>f.type==="Item"&&f.name===name);
+    if(existing||!Folder)return existing??null;
+    try{return await Folder.create({name,type:"Item",color:"#4b2e5a"});}catch(err){console.warn(`${MODULE_ID} | could not create folder ${name}`,err);return null;}
+  }
+
+  /**
+   * Build each trait or feature written on the Traits / Features tab as its own feature item, reading its text with
+   * Describe It (every suggestion taken) so its rules work. Unchanged ones are left alone. Returns false on failure.
+   */
+  async _buildFeatures(kind){
+    const b=this.builderData, owner=b.name.trim();
+    b.features=featureSettings(b.features,{kind});
+    const todo=[];
+    for(const f of b.features){
+      if(f.kind==="choice")for(const o of f.options)todo.push([o,f.level]);
+      else todo.push([f,f.level]);
+    }
+    let folder;
+    for(const [f,level] of todo){
+      if(f.uuid)continue;
+      if(!f.name.trim()&&!f.text.trim())continue;
+      if(!f.name.trim()){ui.notifications.error(`Item Builder: a ${kind==="species"?"trait":"feature"} with rules text has no name.`);return false;}
+      const made=f.madeUuid?await resolveUuid(f.madeUuid):null;
+      if(made&&f.madeText===f.text&&f.madeName===f.name&&(kind==="species"||Number(made.system?.prerequisites?.level)===Number(level)))continue;
+      folder??=await this._featureFolder(owner);
+      const sub=new this.constructor(made?{editItem:made}:{});
+      sub.headless=true; sub.catalog=this.catalog; sub.catalogLoaded=true;
+      const sb=sub.builderData;
+      sb.category="feat"; sb.name=f.name.trim();
+      sb.featureOf={type:kind==="species"?"race":"class",requirements:owner,level:kind==="subclass"?level:null};
+      if(folder&&!made)sb.folder=folder.id;
+      // Changed text: its rules are read again from scratch.
+      sb.components=[]; sb.activityEdits=[];
+      if(f.text.trim()){
+        try{sub.describe.text=f.text;sub.describe.result=parseDescription(f.text,sub._describeContext());await sub._applyDescribe();}
+        catch(err){console.warn(`${MODULE_ID} | reading ${f.name} failed`,err);}
+      }
+      sb.description=f.text.trim();
+      const item=await sub._createItem();
+      if(!item)return false;
+      f.madeUuid=item.uuid; f.madeText=f.text; f.madeName=f.name;
+    }
+    return true;
   }
 
   async _createItem(){
@@ -1780,8 +2080,10 @@ class ItemBuilder5e extends ApplicationV2 {
       delete data._id;
       data.name=b.name.trim();
     }else{
-      const nativeType=b.category==="weapon"?"weapon":["armor","focus","equipment"].includes(b.category)?"equipment":b.category;
-      data={name:b.name.trim(),type:nativeType,img:nativeType==="background"?"icons/sundries/books/book-worn-brown.webp":nativeType==="feat"?"icons/svg/upgrade.svg":"icons/svg/item-bag.svg",system:{description:{value:"",chat:""}}};
+      const nativeType=b.category==="weapon"?"weapon":["armor","focus","equipment"].includes(b.category)?"equipment":b.category==="species"?"race":b.category;
+      const img={background:"icons/sundries/books/book-worn-brown.webp",feat:"icons/svg/upgrade.svg",race:"icons/environment/people/group.webp",subclass:"icons/sundries/books/book-embossed-gold-red.webp"}[nativeType]??"icons/svg/item-bag.svg";
+      data={name:b.name.trim(),type:nativeType,img,system:{description:{value:"",chat:""}}};
+      if(b.folder)data.folder=b.folder;
     }
 
     // "Label the buttons" / "rename Button 2 to …" asked for in Describe It.
@@ -1802,20 +2104,29 @@ class ItemBuilder5e extends ApplicationV2 {
     if(startedHtml!==null&&b.description.trim()===String(b.startFrom.descText??"").trim())data.system.description.value=startedHtml;
     // Editing: an unchanged description keeps its paragraphs, headings and links (and its weapon forms' headings).
     else if(this.editItem&&this._loadedDescription&&b.description.trim()===String(this._loadedDescription.text??"").trim()&&this._loadedDescription.html)data.system.description.value=this._loadedDescription.html;
-    if(b.category==="feat"){
+    if(b.category==="feat"&&!b.featureOf){
       // Prerequisites go in D&D5e's own Requirements field.
       const req=[];
       if(b.levelRequirement)req.push(`Level ${Number(b.levelRequirement)}`);
       if(b.requirementAbility&&b.requirementScore)req.push(`${loc(cfg("abilities",{})[b.requirementAbility],b.requirementAbility)} ${Number(b.requirementScore)}`);
       if(req.length)data.system.requirements=req.join(", ");
     }
-    if(b.category==="feat"){
+    if(b.category==="feat"&&b.featureOf){
+      // A species trait or subclass feature Item Builder builds for a species or subclass.
+      if(!data.system.type||typeof data.system.type!=="object")data.system.type={};
+      data.system.type.value=b.featureOf.type;
+      data.system.type.subtype="";
+      data.system.requirements=b.featureOf.requirements||"";
+      data.system.identifier=data.system.identifier||slug(b.name);
+      data.system.prerequisites??={};
+      data.system.prerequisites.level=b.featureOf.level||null;
+    }else if(b.category==="feat"){
       if(!data.system.type||typeof data.system.type!=="object")data.system.type={};
       data.system.type.value="feat";
       data.system.type.subtype=b.featType||"general";
       data.system.prerequisites??={};
       data.system.prerequisites.level=b.levelRequirement===""?null:Math.max(1,Math.min(20,Number(b.levelRequirement)||1));
-    }else if(b.category!=="background"){
+    }else if(!["background","species","subclass"].includes(b.category)){
       writeRarity(data.system,rarityForTier(b.rarity||"",b.tiers,b.currentTier));
       const att=normalizeAttunement(b.attunement,data.system.attuned);
       data.system.attunement=att.attunement;
@@ -1849,9 +2160,23 @@ class ItemBuilder5e extends ApplicationV2 {
     const featChoices=data.flags?.[MODULE_ID]?.featChoices;
     let nativeBg={ids:{},removed:[]};
     if(data.type==="background")nativeBg=applyBackgroundAdvancement(data,b.background,Object.keys(cfg("abilities",{})),()=>foundry.utils.randomID());
+    let nativeOrigin={ids:{},removed:[]};
+    if(["race","subclass"].includes(data.type)&&["species","subclass"].includes(b.category)){
+      const kind=b.category;
+      // Traits and features written here become their own feature items first, so the species or subclass can grant them.
+      if(!(await this._buildFeatures(kind)))return;
+      if(kind==="species")applySpeciesSystem(data.system,b.name.trim(),b.species,this._speciesPaths());
+      else applySubclassSystem(data.system,b.name.trim(),b.subclass);
+      // Advancement this species or subclass had before Item Builder read it is replaced by the builder's.
+      const imported=(b.replaceAdvancement??[]).filter(id=>data.system.advancement&&(id in advancementMap(data.system.advancement)));
+      if(imported.length){data.system.advancement=advancementMap(data.system.advancement);for(const id of imported)delete data.system.advancement[id];}
+      nativeOrigin=applyOriginAdvancement(data,kind,{name:b.name.trim(),species:b.species,subclass:b.subclass,features:b.features,grant:u=>this._grantUuid(u)},()=>foundry.utils.randomID());
+      nativeOrigin.removed.push(...imported);
+    }
     data.flags[MODULE_ID]={
       ...(data.flags?.[MODULE_ID]?.formWeapons?{formWeapons:data.flags[MODULE_ID].formWeapons}:{}),
-      schemaVersion:13,spellGrants:data.flags?.[MODULE_ID]?.spellGrants??"",nativeAsiIds:nativeAsi.ids,nativeStyleIds:nativeStyles.ids,nativeFeatIds:nativeFeats.ids,nativeBackgroundIds:nativeBg.ids,...(b.category==="background"?{background:backgroundSettings(b.background)}:{}),...(featChoices?{featChoices}:{}),nativePatches:data.flags?.[MODULE_ID]?.nativePatches??"",reactions:data.flags?.[MODULE_ID]?.reactions??"",recharges:data.flags?.[MODULE_ID]?.recharges??"",progressionNotes:b.progressionNotes||"",baseRarity:b.rarity||"",currentTier:b.currentTier,tiers:foundry.utils.deepClone(b.tiers),
+      schemaVersion:13,spellGrants:data.flags?.[MODULE_ID]?.spellGrants??"",nativeAsiIds:nativeAsi.ids,nativeStyleIds:nativeStyles.ids,nativeFeatIds:nativeFeats.ids,nativeBackgroundIds:nativeBg.ids,...(b.category==="background"?{background:backgroundSettings(b.background)}:{}),
+      ...(["species","subclass"].includes(b.category)?{nativeOriginIds:nativeOrigin.ids,features:featureSettings(b.features,{kind:b.category}),...(b.category==="species"?{species:speciesSettings(b.species)}:{subclass:subclassSettings(b.subclass)})}:{}),...(featChoices?{featChoices}:{}),nativePatches:data.flags?.[MODULE_ID]?.nativePatches??"",reactions:data.flags?.[MODULE_ID]?.reactions??"",recharges:data.flags?.[MODULE_ID]?.recharges??"",progressionNotes:b.progressionNotes||"",baseRarity:b.rarity||"",currentTier:b.currentTier,tiers:foundry.utils.deepClone(b.tiers),
       components:foundry.utils.deepClone(b.components),
       rules:b.components.filter(c=>c.type==="conditional").map(c=>this._rule(c)),
       category:b.category,baseUuid:b.baseUuid,enhancementBonus:Number(b.enhancementBonus)||0,
@@ -1875,10 +2200,10 @@ class ItemBuilder5e extends ApplicationV2 {
         delete update.effects;
 
         // Foundry merges object updates, so advancement Item Builder no longer wants is deleted explicitly.
-        for(const id of [...nativeAsi.removed,...nativeStyles.removed,...nativeFeats.removed,...nativeBg.removed])delete update.system?.advancement?.[id];
+        for(const id of [...nativeAsi.removed,...nativeStyles.removed,...nativeFeats.removed,...nativeBg.removed,...nativeOrigin.removed])delete update.system?.advancement?.[id];
         await this.editItem.update(update);
         item=this.editItem;
-        for(const id of [...nativeAsi.removed,...nativeStyles.removed,...nativeFeats.removed,...nativeBg.removed]){
+        for(const id of [...nativeAsi.removed,...nativeStyles.removed,...nativeFeats.removed,...nativeBg.removed,...nativeOrigin.removed]){
           try{ await item.deleteAdvancement?.(id); }
           catch(err){ console.warn(`${MODULE_ID} | could not remove old Half-ASI advancement`,err); }
         }
@@ -1903,7 +2228,7 @@ class ItemBuilder5e extends ApplicationV2 {
         await this._syncForms(item);
         await refreshItemDescription(item);
         await this._publish(item);
-        ui.notifications.info(`Item Builder: Updated "${item.name}".`);
+        if(!this.headless)ui.notifications.info(`Item Builder: Updated "${item.name}".`);
       }else{
         // D&D5e switches every enchantment on when an item is created (and changes the data passed in), so note
         // each effect's state first and put it back after (Flame Tongue's Ablaze stays off until Engulf in Flames).
@@ -1922,13 +2247,16 @@ class ItemBuilder5e extends ApplicationV2 {
         await this._syncForms(item);
         await refreshItemDescription(item);
         await this._publish(item);
-        ui.notifications.info(`Item Builder: Created "${item.name}".`);
+        if(!this.headless)ui.notifications.info(`Item Builder: Created "${item.name}".`);
       }
+      b.replaceAdvancement=[];
+      if(this.headless)return item;
       item.sheet?.render({force:true});
       // Saved: the description has done its job.
       this.describe.text="";this.describe.result=null;b.describeRun=null;
       if(this.rendered)this.render();
-    }catch(err){console.error(`${MODULE_ID} | save failed`,err);ui.notifications.error(`Item Builder could not save the item: ${err.message}`)}
+      return item;
+    }catch(err){console.error(`${MODULE_ID} | save failed`,err);ui.notifications.error(`Item Builder could not save "${b.name}": ${err.message}`)}
   }
 }
 
