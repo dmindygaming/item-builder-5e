@@ -13,6 +13,7 @@ import { reactionSummary } from "./reactions.mjs";
 import { rechargeSummary } from "./recharge.mjs";
 import { requirementLine } from "./requirements.mjs";
 import { lightLine } from "./light.mjs";
+import { powerLine } from "./powers.mjs";
 
 const cfg = (path, fallback={}) => foundry.utils.getProperty(globalThis.CONFIG?.DND5E ?? {}, path) ?? fallback;
 const loc = (raw, fallback="") => game.i18n.localize(raw?.label ?? raw ?? fallback) || fallback;
@@ -282,6 +283,8 @@ export function componentLine(c, { spellName, names={} }={}) {
       return requirementLine(c);
     case "light":
       return lightLine(c);
+    case "power":
+      return powerLine(c);
     case "fightingStyle": {
       if ( c.mode === "gm" ) return names[c.styleUuid] ? `You gain the ${names[c.styleUuid]} Fighting Style` : "";
       const pool = (c.poolUuids ?? []).map(u => names[u]).filter(Boolean);

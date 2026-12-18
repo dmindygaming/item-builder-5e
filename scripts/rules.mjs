@@ -18,6 +18,7 @@ import {
   MODE_TO_TYPE, MODULE_ID, isDnd5e6, movementKey, resolveUuidSync, rollBonusKeys, rollModeKeys, saveBonusKey, statusEffectList,
   withEffectChanges
 } from "./compat.mjs";
+import { powerIgnoreRules } from "./powers.mjs";
 
 /* -------------------------------------------- */
 /*  Metadata                                    */
@@ -1160,7 +1161,7 @@ export function ruleDiagnostic(rule, { sourceActor, targetActor, activityName=""
 /** Runtime rules on an item at its current tier (native rules excluded). */
 export function rulesOnItem(item) {
   const tier = Number(item?.getFlag?.(MODULE_ID, "currentTier") ?? 1);
-  return foundry.utils.deepClone(item?.getFlag?.(MODULE_ID, "rules") ?? [])
+  return [...foundry.utils.deepClone(item?.getFlag?.(MODULE_ID, "rules") ?? []), ...powerIgnoreRules(item)]
     .filter(r => (Number(r.minTier) || 1) <= tier && !r.native);
 }
 

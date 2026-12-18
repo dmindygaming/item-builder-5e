@@ -10,11 +10,12 @@ import { refreshItemDescription, ruleSentence, selfSide, withoutProperties } fro
 import { ItemBuilderHelp, registerHelpMenu } from "./help.mjs";
 import { registerTokenSizeHooks } from "./tokensize.mjs";
 import { DEFAULT_LIGHT, LIGHT_ACTIVATIONS, lightLine, registerLightHooks, syncLights } from "./light.mjs";
+import { DEFAULT_POWER, POWER_ACTIVATIONS, POWER_AREAS, POWER_IGNORES, POWER_RECOVERY, powerLine, readPowers, syncPowers } from "./powers.mjs";
 import { applyFightingStyleAdvancement, registerFightingStyleHooks, syncFightingStyles } from "./fstyle.mjs";
 import { CLASS_CHOICES, REQUIREMENT_KINDS, REQUIREMENT_PENALTIES, registerRequirementHooks, requirementLine, syncRequirementEffects } from "./requirements.mjs";
 import { REACTION_EFFECTS, REACTION_TRIGGERS, reactionSummary, syncReactions } from "./reactions.mjs";
 import { ACTIVE_TRIGGERS, CLASS_ABILITY_SUGGESTIONS, RECHARGE_TARGETS, RECHARGE_TRIGGERS, rechargeSummary, registerRechargeHooks, syncRecharges } from "./recharge.mjs";
-import { parseDescription } from "./parse.mjs";
+import { parseDescription, powerFindings } from "./parse.mjs";
 import { applyEdits, findStartItem, parseEdits, readActivityEdits, readFormsText, ruleCandidates, splitClauses, normalize as normalizeText } from "./edit.mjs";
 import { planForms, registerFormHooks, syncForms } from "./forms.mjs";
 import { DEFAULT_BACKGROUND, applyBackgroundAdvancement, backgroundSettings, toolChoices } from "./background.mjs";
@@ -26,7 +27,7 @@ import {
   itemHasOwnUse, ruleFromComponent, sizeAfter, ruleHandling, syncRuleEffects
 } from "./rules.mjs";
 
-const MODULE_VERSION = "1.6.0";
+const MODULE_VERSION = "1.7.0";
 /** Returns every Fighting Style feat (cached), set up at init. */
 let fightingStyles = async () => [];
 /** Every feat (cached), set up at init. */
@@ -659,6 +660,7 @@ class ItemBuilder5e extends ApplicationV2 {
     el.querySelectorAll('select[name$=".rollTarget"],select[name$=".appliesTo"],select[name$=".rollWho"],select[name$=".modSign"],select[name$=".useLimit"]').forEach(sel=>sel.addEventListener("change",()=>{this._capture();this.render({force:true});}));
     el.querySelectorAll('select[name$=".reactionEffect"],select[name$=".trigger"],select[name$=".usesMode"],select[name$=".sizeMode"],select[name$=".requireKind"],select[name$=".penalty"],select[name$=".mode"],select[name$=".poolType"],select[name$=".bonusMode"],select[name$=".target"],select[name$=".sizeCompare"]').forEach(sel=>sel.addEventListener("change",()=>{this._capture();this.render({force:true});}));
     el.querySelectorAll('select[name$=".selectionMode"]').forEach(sel=>sel.addEventListener("change",()=>{this._capture();this.render({force:true});}));
+    el.querySelectorAll('select[name^="c."][name$=".area"],select[name^="c."][name$=".saveAbility"]').forEach(sel=>sel.addEventListener("change",()=>{this._capture();this.render({force:true});}));
 
     el.querySelector(".ib94-describe")?.addEventListener("toggle",e=>{this.describe.open=e.currentTarget.open;});
     el.querySelector("[data-describe-read]")?.addEventListener("click",e=>{
@@ -826,6 +828,9 @@ class ItemBuilder5e extends ApplicationV2 {
         if(abilityKeys.some(k=>checked(`c.${i}.allowedAbility.${k}`)!==undefined))c.allowedAbilities=abilityKeys.filter(k=>checked(`c.${i}.allowedAbility.${k}`));
       }
       if(c.type==="reference")c.text=v(`c.${i}.text`)??c.text;
+      if(c.type==="power"){
+        for(const k of Object.keys(DEFAULT_POWER))if(k!=="name"&&k!=="text")c[k]=v(`c.${i}.${k}`)??c[k];
+      }
       if(c.type==="light"){
         for(const k of ["bright","dim","color","animation","activation"])c[k]=v(`c.${i}.${k}`)??c[k];
         const so=checked(`c.${i}.startOn`); if(so!==undefined)c.startOn=so;
@@ -1156,6 +1161,7 @@ class ItemBuilder5e extends ApplicationV2 {
     if(type==="halfAsi")Object.assign(c,{name:"2024 Half-ASI",selectionMode:"choice",ability:"str",allowedAbilities:Object.keys(cfg("abilities",{})),selectedAbility:""});
     if(type==="reference")Object.assign(c,{name:"Special Rule",text:""});
     if(type==="light")Object.assign(c,{name:"Light",...DEFAULT_LIGHT});
+    if(type==="power")Object.assign(c,{...foundry.utils.deepClone(DEFAULT_POWER)});
     if(type==="fightingStyle")Object.assign(c,{name:"Fighting Style",mode:"player",styleUuid:"",poolUuids:[]});
     if(type==="grantFeat")Object.assign(c,{name:"Feat",mode:"gm",featUuid:"",poolType:"origin",poolUuids:[],activation:this.builderData.attunement==="required"?"attuned":"equipped"});
     if(type==="initiative")Object.assign(c,{name:"Initiative",bonusMode:"fixed",value:"2",ability:"dex",advantage:false});
@@ -1212,9 +1218,12 @@ class ItemBuilder5e extends ApplicationV2 {
   _readEditRequest(text){
     const clean=list=>(list??[]).map(w=>normalizeText(w.name)).filter(n=>n&&!/[,+(]/.test(n));
     const weapons=clean(this.catalog.weapons), armor=[...clean(this.catalog.armor),...clean(this.catalog.shields)];
+    const ctx=this._describeContext();
+    // Charged powers are read as a group first, so their sentences aren't read as edits ("at least 5 charges").
+    const pw=readPowers(text,{damageTypes:ctx.damageTypes,abilities:ctx.abilities});
+    if(pw.powers.length){for(const s of pw.used)text=text.replace(s," ");text=text.replace(/\s+/g," ").trim();}
     const start=findStartItem(text,{itemIndex:this.catalog.existing??[],bases:[...weapons,...armor]});
     if(!start)return null;
-    const ctx=this._describeContext();
     const damageTypes=Object.keys(cfg("damageTypes",{}));
     const {edits,other}=parseEdits(start.rest,start.restRaw,{weapons,armor,damageTypes});
     // "Armor of Fire Resistance as chain mail": the words of the request pick the item's version.
@@ -1234,6 +1243,7 @@ class ItemBuilder5e extends ApplicationV2 {
       if(got)for(const f of got)findings.push({...f,sentence:clause});
       else leftovers.push({text:clause,notUnderstood:true});
     }
+    if(pw.powers.length)findings.push(...powerFindings({...pw,usedPool:[]}));
     return {findings,leftovers,start:findings[0].start};
   }
 
@@ -1465,7 +1475,7 @@ class ItemBuilder5e extends ApplicationV2 {
       while(b.tiers.length<f.tier)b.tiers.push({id:rid(),name:`Tier ${b.tiers.length+1}`});
       this._addComponent(type);
       const c=b.components.at(-1);
-      if(type!=="light")c.activation=activation;
+      if(!["light","power"].includes(type))c.activation=activation;
       const {sameAsWeapon,userStatuses,otherStatuses,sizeCompare,sizeSteps,sizeKey,...rest}=fields;
       if(c.type==="conditional"&&sizeCompare&&c.ruleCategory!=="healing"){c.sizeCompare=sizeCompare;c.sizeSteps=String(sizeSteps||1);if(sizeKey)c.sizeKey=sizeKey;}
       Object.assign(c,rest);
@@ -1508,7 +1518,7 @@ class ItemBuilder5e extends ApplicationV2 {
           ${btn("movement","fa-person-running","Movement")}${btn("sense","fa-eye","Senses")}${btn("ability","fa-dumbbell","Ability Score")}${btn("skill","fa-graduation-cap","Skill")}${btn("tool","fa-screwdriver-wrench","Tool")}${btn("fightingStyle","fa-hand-fist","Fighting Style")}${btn("grantFeat","fa-medal","Feat")}${btn("initiative","fa-stopwatch","Initiative")}${this.builderData.category==="feat"?btn("halfAsi","fa-arrow-up-1-9","2024 Half-ASI"):""}
         </div></div>
         <div class="ib90-group"><h4>Actions</h4><div class="ib90-buttons">
-          ${btn("spell","fa-wand-sparkles","Spell")}${btn("reaction","fa-bolt-lightning","Reaction")}${btn("recharge","fa-rotate","Recharge")}${btn("light","fa-lightbulb","Light")}${btn("reference","fa-align-left","Rules Text")}
+          ${btn("spell","fa-wand-sparkles","Spell")}${btn("reaction","fa-bolt-lightning","Reaction")}${btn("recharge","fa-rotate","Recharge")}${btn("power","fa-burst","Charged Power")}${btn("light","fa-lightbulb","Light")}${btn("reference","fa-align-left","Rules Text")}
         </div></div>
         <div class="ib90-group"><h4>Restrictions</h4><div class="ib90-buttons">
           ${btn("requirement","fa-user-lock","Use Requirement")}
@@ -1531,6 +1541,32 @@ class ItemBuilder5e extends ApplicationV2 {
     if(c.type==="halfAsi"){
       const allowed=new Set(c.allowedAbilities??Object.keys(cfg("abilities",{})));
       body=`<div class="grid2"><label>Who Chooses?<select name="c.${i}.selectionMode"><option value="choice" ${c.selectionMode==="choice"?"selected":""}>Player Chooses</option><option value="fixed" ${c.selectionMode==="fixed"?"selected":""}>GM Sets Ability</option></select></label>${c.selectionMode==="fixed"?`<label>Ability<select name="c.${i}.ability">${abilityOptions(c.ability)}</select></label>`:`<fieldset class="ib324-abilities"><legend>Allowed Player Choices</legend>${Object.entries(cfg("abilities",{})).map(([key,value])=>`<label><input type="checkbox" name="c.${i}.allowedAbility.${key}" ${allowed.has(key)?"checked":""}> ${esc(loc(value,key))}</label>`).join("")}</fieldset>`}<label>Increase<input value="+1 (maximum 20)" disabled></label></div>${halfAsiIsNative(c,this._nativeItemType())?`<div class="ib60-handling native"><i class="fa-solid fa-layer-group"></i><div><strong>Built into the feat</strong> — written as D&D5e Ability Score Improvement advancement, so D&D5e asks for (or applies) the +1 when the feat is dropped on a character. Works even with Item Builder disabled.</div></div>`:`<div class="ib60-handling runtime"><i class="fa-solid fa-bolt"></i><div><strong>Applied by Item Builder</strong> — D&D5e advancement cannot wait for a later tier, so this +1 is an Active Effect; the player is prompted when the tier unlocks or the feat is added.</div></div>`}`;
+    }
+    if(c.type==="power"){
+      const dmgTypes=Object.fromEntries(Object.entries(cfg("damageTypes",{})).map(([k,x])=>[k,loc(x,k)]));
+      const recov=POWER_RECOVERY;
+      body=`<div class="grid2">
+        <label>Use Takes<select name="c.${i}.activationType">${selectOptions(POWER_ACTIVATIONS,c.activationType||"action",false)}</select></label>
+        <label>When ${this._tip("For a special use, when it happens, such as “When you hit with this weapon”.")}<input name="c.${i}.activationCondition" value="${esc(c.activationCondition)}" placeholder="When you hit with this weapon"></label>
+        <label>Charges Spent ${this._tip("Charges the cheapest use spends.")}<input type="number" min="1" name="c.${i}.cost" value="${esc(c.cost)}"></label>
+        <label>Most Charges at Once ${this._tip("Let the player spend more charges for a bigger effect, up to this many. Leave blank (or the same as Charges Spent) for a fixed cost.")}<input type="number" min="1" name="c.${i}.maxCharges" value="${esc(c.maxCharges)}" placeholder="—"></label>
+        <label>Damage<input name="c.${i}.damageFormula" value="${esc(c.damageFormula)}" placeholder="1d6"></label>
+        <label>Damage Type<select name="c.${i}.damageType">${selectOptions(dmgTypes,c.damageType||"force",false)}</select></label>
+        <label>Each Extra Charge Adds ${this._tip("Damage added for each charge spent past the first use, such as 1d6.")}<input name="c.${i}.extraDamage" value="${esc(c.extraDamage)}" placeholder="1d6"></label>
+        <label>Area<select name="c.${i}.area">${selectOptions(POWER_AREAS,c.area??"",false)}</select></label>
+        ${c.area?`<label>Area Size (ft.)<input type="number" min="0" step="5" name="c.${i}.areaSize" value="${esc(c.areaSize)}"></label>
+        <label>Each Extra Charge Grows It By (ft.)<input type="number" min="0" step="5" name="c.${i}.extraArea" value="${esc(c.extraArea)}" placeholder="—"></label>
+        <label>Centered On<select name="c.${i}.areaOn">${selectOptions({target:"The target",self:"You",point:"A point"},c.areaOn||"self",false)}</select></label>`:""}
+        <label>Saving Throw<select name="c.${i}.saveAbility"><option value="">None (always hits)</option>${abilityOptions(c.saveAbility)}</select></label>
+        ${c.saveAbility?`<label>Save DC ${this._tip("Leave blank to use the owner's spellcasting DC.")}<input name="c.${i}.saveDC" value="${esc(c.saveDC)}" placeholder="spellcasting"></label>
+        <label>On a Successful Save<select name="c.${i}.onSave">${selectOptions({half:"Half damage",none:"No damage"},c.onSave||"half",false)}</select></label>`:""}
+        <label>Damage Ignores<select name="c.${i}.ignore">${selectOptions(POWER_IGNORES,c.ignore??"",false)}</select></label>
+        <label>Item Charges ${this._tip("How many charges the item has. Used only if the item doesn't have charges set already.")}<input type="number" min="0" name="c.${i}.poolMax" value="${esc(c.poolMax)}" placeholder="—"></label>
+        <label>Charges Come Back<select name="c.${i}.poolRecovery">${selectOptions(recov,c.poolRecovery??"",false)}</select></label>
+        <label>Charges Regained ${this._tip("Leave blank to regain all of them, or a formula such as 1d6+1.")}<input name="c.${i}.poolFormula" value="${esc(c.poolFormula)}" placeholder="all"></label>
+      </div>
+      <div class="ib60-handling native"><i class="fa-solid fa-check"></i><div><strong>Built into D&amp;D5e</strong> — adds a “${esc(c.name||"Charged Power")}” ${c.saveAbility?"Save":"Damage"} activity that spends the item's charges. ${Number(c.maxCharges)>Number(c.cost)?"When used, D&amp;D5e asks how many charges to spend; each extra one adds the extra damage"+(c.area&&c.extraArea?" and grows the area":"")+".":""}${c.ignore?" Ignoring resistance or immunity is applied by Item Builder when the damage is applied.":""}</div></div>
+      <p class="ib80-summary"><i class="fa-solid fa-quote-left"></i> ${esc(powerLine(c))}</p>`;
     }
     if(c.type==="light"){
       const anims={"":"None",...Object.fromEntries(Object.entries(CONFIG.Canvas?.lightAnimations??{}).map(([k,a])=>[k,loc(a?.label,k)]))};
@@ -1822,6 +1858,7 @@ class ItemBuilder5e extends ApplicationV2 {
     if(c.type==="recharge")return `${tier}: ${esc(rechargeSummary(c,k=>loc(cfg("abilities",{})[k],k)))}`;
     if(c.type==="requirement")return `${tier}: ${esc(requirementLine(c))}.`;
     if(c.type==="light")return `${tier}: ${esc(lightLine(c))}.`;
+    if(c.type==="power")return `${tier}: ${esc(powerLine(c))}`;
     if(c.type==="fightingStyle"){const all=this.catalog.fightingStyles??[];const nm=u=>all.find(x=>x.uuid===u)?.name??"a Fighting Style";return `${tier}: ${c.mode==="gm"?`gains ${esc(nm(c.styleUuid))}`:`player chooses a Fighting Style${c.poolUuids?.length?` (${esc(c.poolUuids.map(nm).join(", "))})`:""}`}.`;}
     if(c.type==="tool"){const training=String(c.proficiency)==="2"?"Expertise":"Proficiency";const abil=c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:"";return `${tier}: ${training} with ${esc(c.toolLabel||c.tool)}${esc(abil)}.`}
     if(c.type==="skill"){const sk=cfg("skills",{})[c.skill];const training=String(c.proficiency)==="2"?"Expertise":"Proficiency";const abil=c.ability?` using ${loc(cfg("abilities",{})[c.ability],c.ability)}`:"";return `${tier}: ${training} in ${esc(loc(sk,c.skill))}${esc(abil)}.`}
@@ -1908,6 +1945,7 @@ class ItemBuilder5e extends ApplicationV2 {
     if(c.type==="reaction")return `${tier} — ${c.name}: ${reactionSummary(c,k=>loc(cfg("abilities",{})[k],k))}`;
     if(c.type==="recharge")return `${tier} — ${c.name}: ${rechargeSummary(c,k=>loc(cfg("abilities",{})[k],k))}`;
     if(c.type==="requirement")return `${tier} — ${c.name}: ${requirementLine(c)}`;
+    if(c.type==="power")return `${tier} — ${powerLine(c)}`;
     if(c.type==="grantFeat"){const nm=u=>(this.catalog.feats??[]).find(f=>f.uuid===u)?.name??"a feat";return `${tier} — ${c.name}: ${c.mode==="gm"?`grants ${esc(nm(c.featUuid))}`:`player chooses ${esc((FEAT_POOLS[c.poolType]??"a feat").toLowerCase())}${c.poolType==="list"&&c.poolUuids?.length?` (${esc(c.poolUuids.map(nm).join(", "))})`:""}`}`;}
     if(c.type==="initiative"){const f=initiativeFormula(c);return `${tier} — ${c.name}: ${f?`+${f} to Initiative`:""}${f&&c.advantage?", ":""}${c.advantage?"advantage on Initiative":""}`;}
     return `${tier} — ${c.name||c.type}`;
@@ -2223,6 +2261,7 @@ class ItemBuilder5e extends ApplicationV2 {
         await syncRecharges(item);
         await syncRequirementEffects(item);
         await syncLights(item);
+        await syncPowers(item);
         await syncFightingStyles(item,this.catalog.fightingStyles??[]);
         await syncFeatGrants(item,this.catalog.feats??[]);
         await this._syncForms(item);
@@ -2242,6 +2281,7 @@ class ItemBuilder5e extends ApplicationV2 {
         await syncRecharges(item);
         await syncRequirementEffects(item);
         await syncLights(item);
+        await syncPowers(item);
         await syncFightingStyles(item,this.catalog.fightingStyles??[]);
         await syncFeatGrants(item,this.catalog.feats??[]);
         await this._syncForms(item);
@@ -2345,6 +2385,7 @@ async function setTier(item,newTier){
   await syncRecharges(item);
   await syncRequirementEffects(item);
   await syncLights(item);
+  await syncPowers(item);
   await syncFightingStyles(item,await fightingStyles());
   await syncFeatGrants(item,await featCatalog.feats());
   await refreshItemDescription(item);

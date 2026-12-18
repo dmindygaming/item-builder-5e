@@ -102,7 +102,7 @@ export const HELP_SECTIONS = [
       <p>Components are the item's mechanics. The add buttons are grouped into three rows:</p>
       <ul>
         <li><b>Character Traits</b> — <a data-jump="movement">Movement</a>, <a data-jump="senses">Senses</a>, <a data-jump="ability">Ability Score</a>, <a data-jump="skill">Skill</a>, <a data-jump="tool">Tool</a>, <a data-jump="fightingstyle">Fighting Style</a>, <a data-jump="grantfeat">Feat</a>, <a data-jump="initiative">Initiative</a>, and <a data-jump="halfasi">2024 Half-ASI</a> (feats only).</li>
-        <li><b>Actions</b> — <a data-jump="spell">Spell</a>, <a data-jump="reaction">Reaction</a>, <a data-jump="recharge">Recharge</a>, <a data-jump="light">Light</a>, <a data-jump="rulestext">Rules Text</a>.</li>
+        <li><b>Actions</b> — <a data-jump="spell">Spell</a>, <a data-jump="reaction">Reaction</a>, <a data-jump="recharge">Recharge</a>, <a data-jump="power">Charged Power</a>, <a data-jump="light">Light</a>, <a data-jump="rulestext">Rules Text</a>.</li>
         <li><b>Restrictions</b> — <a data-jump="requirement">Use Requirement</a>.</li>
         <li><b>Rule Effects</b> — <a data-jump="offensive">Offensive</a>, <a data-jump="defensive">Defensive</a>, <a data-jump="healing">Healing / Recovery</a>, <a data-jump="utility">Utility / Control</a>.</li>
       </ul>
@@ -254,6 +254,18 @@ export const HELP_SECTIONS = [
         <dt>Uses / Recovery</dt><dd>How often it can happen, such as once per long rest. Recharges that happen on their own respect this limit too. See <a data-jump="uses">Uses</a>.</dd>
       </dl>
       <p class="ibh-note">When there is a choice (Player's Choice, or several slot levels), the player is asked which. If there is nothing to regain, using it does nothing and doesn't spend a use.</p>`
+  },
+  {
+    id: "power", title: "Charged Power", icon: "fa-burst", parent: "components",
+    body: `${where("Components → Actions → <b>Charged Power</b>")}
+      <p>Something the item does by spending its charges: damage to one target or an area, with or without a saving throw. It becomes a D&amp;D5e Damage (or Save) activity that spends the item's own charges.</p>
+      <ul>
+        <li><b>Spend more for more:</b> set <b>Most Charges at Once</b> above the cost, and <b>Each Extra Charge Adds</b> (damage) and <b>Grows It By</b> (area). When it's used, D&amp;D5e asks how many charges to spend; each extra one adds the dice, and the area template grows to match.</li>
+        <li><b>A bigger version at a threshold</b> (“if you use at least 5 charges, the damage becomes 10d6 and the radius 30 feet”) is a second Charged Power with that cost. Its button sits beside the first.</li>
+        <li><b>Damage Ignores</b> resistance and/or immunity: applied by Item Builder when that power's damage is applied, and only that power's.</li>
+        <li><b>Item Charges</b>, <b>Charges Come Back</b> and <b>Charges Regained</b> give the item its charges, when it has none set already.</li>
+      </ul>
+      <p>Describe It reads it from the usual wording: <i>“It has 6 charges. You can expend a charge to deal an additional 1d6 Force damage to all creatures within 5 feet of the target. You can expend one additional charge for an additional 1d6 Force damage, and this expands the radius by 5 feet per charge. If you use at least 5 charges, this damage becomes 10d6 Force damage, the radius becomes 30 feet, and the damage ignores resistance and immunity to Force damage. It regains all charges at dawn.”</i> Saves (<i>“a DC 15 Dexterity saving throw … half as much damage on a success”</i>), actions (<i>“As an action, you can expend 1 or more of its charges …”</i>) and limits (<i>“up to a maximum of 5 charges”</i>) are read too. Spells cast with charges stay <a data-jump="spell">Spell</a> components.</p>`
   },
   {
     id: "light", title: "Light", icon: "fa-lightbulb", parent: "components",

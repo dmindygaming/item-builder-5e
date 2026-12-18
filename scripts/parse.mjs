@@ -1,3 +1,4 @@
+import { powerLabel, readPowers } from "./powers.mjs";
 /**
  * "Describe It": turns a GM's plain-English item description into Item Builder components.
  *
@@ -264,7 +265,30 @@ function usesNote(u) {
  * @returns {{findings: object[], leftovers: {text:string,tier:number}[]}}
  *   Each finding: { label, tier, sentence, component?:{type, ...fields}, basics?:{...} }
  */
+/**
+ * Read a description. Charged powers ("expend a charge to deal 1d6 force damage to all creatures within 5 feet…,
+ * each additional charge…, if you use at least 5 charges…") are read first, as a group, then the rest as usual.
+ */
 export function parseDescription(text, ctx={}) {
+  const pw = readPowers(text, { damageTypes: ctx.damageTypes ?? {}, abilities: ctx.abilities ?? {} });
+  if ( !pw.powers.length ) return parseDescriptionText(text, ctx);
+  let rest = String(text ?? "");
+  for ( const s of [...pw.used, ...pw.usedPool] ) rest = rest.replace(s, " ");
+  const r = rest.replace(/\s+/g, " ").trim() ? parseDescriptionText(rest, ctx) : { findings: [], leftovers: [] };
+  r.findings.push(...powerFindings(pw));
+  return r;
+}
+
+/** Describe It findings for charged powers read by readPowers. */
+export function powerFindings(pw) {
+  const sentenceOf = p => p.text ?? "";
+  return pw.powers.map(p => {
+    const { text, ...component } = p;
+    return { label: powerLabel(p), sentence: sentenceOf(p) + (pw.usedPool.length ? ` ${pw.usedPool.join(" ")}` : ""), tier: 1, component };
+  });
+}
+
+function parseDescriptionText(text, ctx={}) {
   const T = tables(ctx);
   const findings = [];
   const leftovers = [];
