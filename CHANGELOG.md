@@ -2,6 +2,17 @@
 
 All notable changes to Item Builder 5e.
 
+## v1.7.0 Charged powers
+
+- **New: Charged Power component** (Components → Actions). The item spends its charges to deal damage, to one target or an area, with or without a saving throw. It’s built as a D&D5e Damage (or Save) activity that spends the item’s own charges.
+  - **Spend more for more.** With *Most Charges at Once* above the cost, D&D5e asks how many charges to spend. Each extra charge adds the extra dice (*Each Extra Charge Adds*), and the area grows to match (*Grows It By*), on the template that’s placed.
+  - **A bigger version at a threshold** is a second Charged Power at that cost, with its own button. An example is *“if you use at least 5 charges, the damage becomes 10d6 and the radius 30 feet”*.
+  - **Damage Ignores resistance and/or immunity.** Item Builder applies it to that power’s damage only.
+  - The power can also give the item its charges and when they come back (*“It has 6 charges … regains all charges at dawn”*), if the item has none set already.
+- **Describe It reads charged powers**, as a group, from the usual wording. For example *“You can expend a charge to do an additional 1d6 Force damage to all creatures within 5 feet of the target. You can expend one additional charge for an additional 1d6 Force damage and this expands the radius by 5 feet per charge. If you use at least 5 charges, this damage becomes 10d6 Force damage, the radius becomes 30 feet, and the damage ignores resistance and immunity to Force damage.”*
+  - Saves, actions (*“As an action, you can expend 1 or more of its charges…”*), damage in the next sentence and limits (*“up to a maximum of 5 charges”*) are read too.
+  - This also works when starting from an existing item (*“+2 Maul. … It has 6 charges. …”*). The threshold sentence is no longer misread as “Charges: 5”, and the extra dice are no longer added to every hit.
+
 ## v1.6.0 Species and subclasses
 
 - **New: Species.** Choose *Species* as the Item Category. It’s built like D&D5e’s 2024 species, and D&D5e runs it when the species is dropped on a character.
